@@ -403,13 +403,15 @@ async function main() {
   // لو التطبيق كتب نفس الميلي ثانية، الـtrigger بيختم تاني — فالسقف ٢ كتابة
   check('تعديل بيختم updated_at بنفسه ≤ ٢ كتابة', changes() - c0 <= 2, String(changes() - c0));
 
-  // شرائح الوزن: الإدخال بيلمس الأب مرة واحدة
+  // شرائح الوزن: الإدخال بيلمس الأب (نثبّت updated_at قديم الأول عشان الاختبار يبقى حتمي)
+  tdb.prepare("UPDATE products SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 1").run();
   c0 = changes();
   tdb.prepare('INSERT INTO product_tiers (product_id, min_qty_milli, unit_price_piasters) VALUES (1, 5000, 1300)').run();
   // شريحة + ختم الأب (+ ختم تاني لو نفس الميلي ثانية) — السقف ٣
   check('إدخال شريحة ≤ ٣ كتابات (شريحة + ختم الأب)', changes() - c0 <= 3, String(changes() - c0));
   const touched = tdb.prepare('SELECT updated_at FROM products WHERE id = 1').get().updated_at;
-  check('updated_at بتاع الأب اتغيّر بعد الشريحة', touched !== tNow, `${tNow} → ${touched}`);
+  check('updated_at بتاع الأب اتغيّر بعد الشريحة', touched !== '2020-01-01T00:00:00.000Z' && Date.parse(touched) > Date.parse('2025-01-01T00:00:00Z'),
+    `2020-01-01 → ${touched}`);
 
   const rec = tdb.prepare('PRAGMA recursive_triggers').get();
   check('recursive_triggers مقفول صريح في schema.sql', Object.values(rec)[0] === 0, JSON.stringify(rec));
