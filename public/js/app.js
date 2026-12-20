@@ -1,0 +1,234 @@
+// ============================================================================
+//  الهيكل: التابات، الحالة، الاتصال، المزامنة
+// ============================================================================
+import {
+  $, $$, money, egp, escapeHtml, toast, openModal, isModalOpen, fmtTime,
+} from './util.js';
+import { api, cache, conn, outbox, syncOutbox, pendingCount, SHOP, OfflineError } from './api.js';
+import { initSale, renderCart, renderLastSales, clearCart, pay } from './sale.js';
+import { initScreens, refreshView } from './screens.js';
+
+const CASHIER_KEY = 'pos.cashier.v1';
+
+export const state = {
+  view: 'sale',
+  products: [],
+  customers: [],
+  shift: null,
+  cart: [],
+  activeKey: null,
+  results: [],
+  resultCursor: -1,
+  lastSales: [],
+  today: null,
+  cashier: (typeof localStorage !== 'undefined' && localStorage.getItem(CASHIER_KEY)) || 'الكاشير',
+};
+
+// ------------------------------------------------------------------- boot ---
+async function boot() {
+  state.products = cache.products();
+  state.customers = cache.customers();
+  state.shift = cache.shift();
+  state.cashier = cache.shop().cashier_name || state.cashier;
+
+  $('#shopName').textContent = cache.shop().name || SHOP.name;
+  $('#cashierName').textContent = state.cashier;
+
+  // وضع الطباعة: افتراضي «بدون» — المحل اللي معندوش طابعة ميتعبش
+  const pm = $('#printMode');
+  if (pm) {
+    pm.value = cache.shop().print_mode || 'none';
+    pm.addEventListener('change', async () => {
+      cache.setShop({ ...cache.shop(), print_mode: pm.value });
+      try {
+        await api('/api/settings', { method: 'PUT', body: { print_mode: pm.value } });
+        toast('وضع الطباعة اتحدّث', 'ok');
+      } catch { toast('اتحفظ على الجهاز — هيتزامن لما النت يرجع', 'warn'); }
+    });
+  }
+
+  wireShell();
+  initSale();
+  initScreens();
+  renderCart();
+  renderLastSales();
+  updateNetChip();
+  updateShiftChip();
+  tickClock();
+  setInterval(tickClock, 20000);
+
+  await refreshState();
+  if (!state.products.length) await refreshCatalogue();
+  else refreshCatalogue(); // تحديث صامت في الخلفية
+
+  const trySync = async () => {
+    if (!outbox().length) return;
+    const { synced } = await syncOutbox();
+    updateNetChip();
+    if (synced) {
+      toast(`${synced} فاتورة أوفلاين اتزامنت`, 'ok');
+      await refreshState();
+      await refreshCatalogue();
+      renderLastSales();
+    }
+  };
+  window.addEventListener('online', () => { updateNetChip(); trySync(); });
+  window.addEventListener('offline', updateNetChip);
+  setInterval(trySync, 20000);
+  trySync();
+  updateNetChip();
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+}
+
+function tickClock() {
+  const t = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(new Date());
+  const el = $('#clock');
+  if (el) el.textContent = t;
+}
+
+// ------------------------------------------------------------------ shell ---
+function wireShell() {
+  $('#tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('.tab');
+    if (btn) setView(btn.dataset.view);
+  });
+  $('#shiftChip').addEventListener('click', () => setView('shift'));
+  $('#cashierChip').addEventListener('click', cashierModal);
+
+  document.addEventListener('keydown', (e) => {
+    if (isModalOpen()) return;
+    const tag = document.activeElement?.tagName;
+    const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+
+    if (e.key === 'F1') { e.preventDefault(); setView('sale'); $('#barcodeInput')?.focus(); }
+    else if (e.key === 'F2') { e.preventDefault(); setView('sale'); $('#searchInput')?.focus(); }
+    else if (e.key === 'F3') { e.preventDefault(); setView('sale'); pay('cash'); }
+    else if (e.key === 'F4') { e.preventDefault(); setView('sale'); pay('wallet'); }
+    else if (e.key === 'F5') { e.preventDefault(); setView('sale'); pay('credit'); }
+    else if (e.key === 'F9') { e.preventDefault(); setView('returns'); }
+    else if (e.key === 'F10') { e.preventDefault(); setView('report'); }
+    else if (e.key === 'Escape' && !typing) { clearCart(true); }
+  });
+}
+
+export function setView(view) {
+  state.view = view;
+  $$('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.view === view));
+  $$('.view').forEach((v) => v.classList.toggle('is-active', v.dataset.view === view));
+  if (view === 'sale') setTimeout(() => $('#barcodeInput')?.focus(), 60);
+  refreshView(view);
+  window.scrollTo(0, 0);
+}
+
+// --------------------------------------------------------------- status ---
+export function updateNetChip() {
+  const chip = $('#netChip');
+  const text = $('#netText');
+  if (!chip) return;
+  const p = outbox().length;
+  const online = navigator.onLine && conn.serverOk;
+  chip.classList.remove('is-ok', 'is-warn', 'is-bad');
+  if (!online) {
+    chip.classList.add('is-bad');
+    text.textContent = p ? `أوفلاين · ${p} معلّقة` : 'أوفلاين';
+    chip.title = 'مفيش اتصال بالسيرفر. البيع شغال محليًا وهيتزامن لما يرجع.';
+  } else if (p) {
+    chip.classList.add('is-warn');
+    text.textContent = `${p} معلّقة`;
+    chip.title = 'فيه فواتير أوفلاين مستنية المزامنة';
+  } else {
+    chip.classList.add('is-ok');
+    text.textContent = 'متصل';
+    chip.title = 'متصل بالسيرفر';
+  }
+}
+
+export function updateShiftChip() {
+  const chip = $('#shiftChip');
+  if (!chip) return;
+  chip.classList.remove('is-ok', 'is-warn', 'is-bad');
+  if (!state.shift) {
+    chip.classList.add('is-bad');
+    chip.innerHTML = '<span class="chip-label">الوردية</span> مقفولة';
+  } else {
+    chip.classList.add('is-ok');
+    chip.innerHTML = `<span class="chip-label">الوردية</span> #${state.shift.id} مفتوحة`;
+  }
+}
+
+export async function refreshState() {
+  try {
+    const st = await api('/api/state');
+    state.today = st.today;
+    state.shift = st.shift;
+    cache.setShift(st.shift);
+    if (st.print_mode || st.shop_phone || st.shop_name) {
+      cache.setShop({
+        ...cache.shop(),
+        name: st.shop_name || cache.shop().name,
+        phone: st.shop_phone || cache.shop().phone,
+        print_mode: st.print_mode || cache.shop().print_mode || 'none',
+      });
+    }
+    if (st.cashier_name) {
+      state.cashier = st.cashier_name;
+      localStorage.setItem(CASHIER_KEY, st.cashier_name);
+      $('#cashierName').textContent = st.cashier_name;
+    }
+    const pmEl = $('#printMode');
+    if (pmEl) pmEl.value = cache.shop().print_mode || 'none';
+    updateShiftChip();
+    updateNetChip();
+  } catch (err) {
+    if (err instanceof OfflineError) { updateNetChip(); return; }
+    throw err;
+  }
+}
+
+export async function refreshCatalogue() {
+  try {
+    const res = await api('/api/products?limit=2000');
+    state.products = res.products;
+    cache.setProducts(res.products);
+    const cs = await api('/api/customers');
+    state.customers = cs.customers;
+    cache.setCustomers(cs.customers);
+    updateNetChip();
+  } catch { /* offline: نكمل بالكاش */ }
+}
+
+// ---------------------------------------------------------------- cashier ---
+function cashierModal() {
+  openModal({
+    title: 'الكاشير اللي على الوردية',
+    body: `
+      <label class="field">
+        <span>اسم الكاشير</span>
+        <input id="cashierInput" class="input input-lg" value="${escapeHtml(state.cashier)}" autofocus>
+        <small class="muted">الاسم بيتسجل على الفواتير وتغييرات الأسعار.</small>
+      </label>`,
+    footer: `<button class="btn btn-primary" id="saveCashier" style="flex:1">حفظ</button>`,
+    onMount(wrap, close) {
+      const save = async () => {
+        const name = wrap.querySelector('#cashierInput').value.trim();
+        if (!name) { toast('اكتب الاسم', 'warn'); return; }
+        state.cashier = name;
+        localStorage.setItem(CASHIER_KEY, name);
+        $('#cashierName').textContent = name;
+        try { await api('/api/settings', { method: 'PUT', body: { cashier_name: name } }); } catch { /* offline */ }
+        close();
+        toast('تم', 'ok');
+      };
+      wrap.querySelector('#saveCashier').addEventListener('click', save);
+      wrap.querySelector('#cashierInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+    },
+  });
+}
+
+// ------------------------------------------------------------------ start ---
+boot();

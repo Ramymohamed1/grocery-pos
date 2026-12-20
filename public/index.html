@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>نظام كاشير البقالة</title>
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0f0d" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('pos-theme')||'light'}catch(e){document.documentElement.dataset.theme='light'}</script>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" id="printThermal" href="/print-thermal.css" media="print">
+<link rel="stylesheet" id="printA4" href="/print-a4.css" media="not all">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 9h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
+  <symbol id="i-cash" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M6 9.5v5M18 9.5v5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="m12 3 8.5 4.5v9L12 21l-8.5-4.5v-9z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="m3.5 7.5 8.5 4.5 8.5-4.5M12 12v9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 8V3h10v5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><rect x="3" y="8" width="18" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M7 16h10v5H7z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6.2L5.4 17A2.4 2.4 0 0 0 7.5 20.6h9A2.4 2.4 0 0 0 18.6 17L14 9.2V3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.6 14.5h8.8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-basket" viewBox="0 0 24 24"><path d="M3 9h18l-1.8 9.2a2 2 0 0 1-2 1.6H6.8a2 2 0 0 1-2-1.6z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M8 9 11 3M16 9 13 3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M8 10V7a4 4 0 0 1 7.6-1.7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M21 3 10.5 13.5M21 3l-6.6 18-3.9-7.5L3 9.6 21 3z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3 9a14 14 0 0 1 18 0M6.5 12.5a9 9 0 0 1 11 0M10 16a4 4 0 0 1 4 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="19.5" r="1.2"/></symbol>
+</svg>
+
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark"><svg><use href="#i-cart"/></svg></div>
+      <div class="brand-text">
+        <strong id="shopName">بقالة النور</strong>
+        <span>نظام الكاشير</span>
+      </div>
+    </div>
+
+    <nav class="tabs" id="tabs" role="tablist">
+      <button class="tab is-active" data-view="sale" role="tab"><svg><use href="#i-cart"/></svg><span>البيع</span></button>
+      <button class="tab" data-view="returns" role="tab"><svg><use href="#i-back"/></svg><span>مرتجع</span></button>
+      <button class="tab" data-view="credit" role="tab"><svg><use href="#i-book"/></svg><span>الآجل</span></button>
+      <button class="tab" data-view="shift" role="tab"><svg><use href="#i-cash"/></svg><span>الوردية</span></button>
+      <button class="tab" data-view="report" role="tab"><svg><use href="#i-chart"/></svg><span>التقرير</span></button>
+      <button class="tab" data-view="products" role="tab"><svg><use href="#i-box"/></svg><span>الأصناف</span></button>
+    </nav>
+
+    <div class="topmeta">
+      <button class="chip" id="cashierChip" title="الكاشير اللي على الوردية"><svg><use href="#i-user"/></svg> <span id="cashierName">الكاشير</span></button>
+      <button class="chip chip-offline" id="netChip" title="حالة الاتصال"><svg><use href="#i-wifi"/></svg><span id="netText">متصل</span></button>
+      <button class="chip" id="shiftChip" data-goto="shift">الوردية: مقفولة</button>
+      <button class="iconbtn" id="themeBtn" type="button" aria-label="تبديل الوضع الفاتح والداكن">
+        <svg class="ico-light"><use href="#i-moon"/></svg>
+        <svg class="ico-dark"><use href="#i-sun"/></svg>
+      </button>
+      <div class="clock" id="clock">—</div>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <!-- ======================= البيع ======================= -->
+    <section class="view is-active" data-view="sale">
+      <div class="sale-grid">
+        <div class="sale-left">
+          <div class="scan-row">
+            <label class="field-scan">
+              <span class="field-tag"><span>باركود الصنف</span><kbd>F1</kbd></span>
+              <input id="barcodeInput" class="input input-xl" type="text" inputmode="numeric"
+                     autocomplete="off" placeholder="امسح الباركود أو اكتبه ثم Enter">
+            </label>
+            <label class="field-scan">
+              <span class="field-tag"><span>بحث بالاسم</span><kbd>F2</kbd></span>
+              <input id="searchInput" class="input input-xl" type="text"
+                     autocomplete="off" placeholder="اكتب اسم الصنف…">
+            </label>
+          </div>
+
+          <div class="results" id="searchResults" hidden></div>
+
+          <div class="cart-wrap">
+            <div class="cart-head">
+              <span class="c-name">الصنف</span>
+              <span class="c-qty">الكمية</span>
+              <span class="c-disc">خصم السطر</span>
+              <span class="c-total">الإجمالي</span>
+              <span class="c-del"></span>
+            </div>
+            <div class="cart-body" id="cartBody"></div>
+            <div class="empty" id="cartEmpty">
+              <div class="empty-icon"><svg><use href="#i-basket"/></svg></div>
+              <p>السلة فاضية</p>
+              <small>امسح باركود الصنف، أو ابحث بالاسم واختار من النتائج</small>
+            </div>
+          </div>
+
+          <div class="keyhints">
+            <span><kbd>F1</kbd> باركود</span>
+            <span><kbd>F2</kbd> بحث</span>
+            <span><kbd>F3</kbd> نقدي</span>
+            <span><kbd>F4</kbd> محفظة</span>
+            <span><kbd>F5</kbd> آجل</span>
+            <span><kbd>+</kbd>/<kbd>−</kbd> كمية</span>
+            <span><kbd>Del</kbd> حذف سطر</span>
+            <span><kbd>Esc</kbd> تفريغ السلة</span>
+          </div>
+        </div>
+
+        <aside class="sale-right">
+          <div class="totals-card">
+            <div class="totals-rows">
+              <div class="totals-row"><span>عدد الأصناف</span><b id="tItems">0</b></div>
+              <div class="totals-row"><span>الإجمالي</span><b id="tSubtotal">0.00 ج.م</b></div>
+              <div class="totals-row"><span>الخصم</span><b id="tDiscount">0.00 ج.م</b></div>
+            </div>
+            <div class="totals-due">
+              <span class="due-label">المستحق <span class="unit">ج.م</span></span>
+              <div class="due-amount"><strong id="tTotal">0.00</strong></div>
+            </div>
+            <div class="pay-buttons">
+              <button class="pay pay-cash" data-pay="cash"><svg><use href="#i-cash"/></svg><span>نقدي</span><kbd>F3</kbd></button>
+              <div class="pay-secondary">
+                <button class="pay pay-wallet" data-pay="wallet"><svg><use href="#i-phone"/></svg><span>محفظة</span><kbd>F4</kbd></button>
+                <button class="pay pay-credit" data-pay="credit"><svg><use href="#i-book"/></svg><span>آجل</span><kbd>F5</kbd></button>
+              </div>
+            </div>
+            <button class="btn btn-ghost btn-block" id="clearCartBtn">تفريغ السلة <kbd>Esc</kbd></button>
+          </div>
+
+          <div class="last-sales">
+            <div class="last-sales-head"><span>آخر الفواتير</span><button class="link" id="refreshLast">تحديث</button></div>
+            <div id="lastSalesList" class="last-sales-list"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ======================= المرتجعات ======================= -->
+    <section class="view" data-view="returns">
+      <div class="page-head">
+        <div>
+          <h2>مرتجع بدون فاتورة</h2>
+          <p>اختار الصنف والكمية والسبب — البضاعة ترجع للمخزون وتتخصم من إجمالي اليوم.</p>
+        </div>
+        <div class="page-head-actions">
+          <span class="pill" id="returnsTodayPill">مرتجعات اليوم: 0.00 ج.م</span>
+        </div>
+      </div>
+
+      <div class="returns-grid">
+        <div class="card">
+          <div class="scan-row">
+            <label class="field-scan">
+              <span class="field-tag">باركود / بحث</span>
+              <input id="returnSearch" class="input input-lg" placeholder="امسح الباركود أو اكتب اسم الصنف…" autocomplete="off">
+            </label>
+          </div>
+          <div class="results" id="returnResults" hidden></div>
+
+          <div class="return-form" id="returnForm" hidden>
+            <div class="return-product">
+              <strong id="rpName">—</strong>
+              <span id="rpMeta" class="muted">—</span>
+            </div>
+            <div class="grid-2">
+              <label class="field">
+                <span>الكمية المرتجعة</span>
+                <input id="rpQty" class="input" inputmode="decimal" value="1">
+                <small id="rpMax" class="muted"></small>
+              </label>
+              <label class="field">
+                <span>السبب</span>
+                <select id="rpReason" class="input">
+                  <option value="تاريخ الانتهاء">تاريخ الانتهاء</option>
+                  <option value="صنف تالف">صنف تالف</option>
+                  <option value="العميل غيّر رأيه">العميل غيّر رأيه</option>
+                  <option value="خطأ في الحساب">خطأ في الحساب</option>
+                  <option value="مشكلة في التغليف">مشكلة في التغليف</option>
+                  <option value="أخرى">أخرى</option>
+                </select>
+              </label>
+            </div>
+            <label class="field" id="rpOtherWrap" hidden>
+              <span>اكتب السبب</span>
+              <input id="rpOther" class="input" placeholder="سبب المرتجع">
+            </label>
+            <div class="row-actions">
+              <button class="btn btn-primary" id="rpAdd">إضافة للمرتجع</button>
+              <span class="muted" id="rpValue"></span>
+            </div>
+          </div>
+
+          <div class="cart-wrap" id="returnCartWrap" hidden>
+            <div class="cart-head">
+              <span class="c-name">الصنف</span>
+              <span class="c-qty">الكمية</span>
+              <span class="c-disc">السبب</span>
+              <span class="c-total">القيمة</span>
+              <span class="c-del"></span>
+            </div>
+            <div class="cart-body" id="returnBody"></div>
+          </div>
+
+          <div class="return-submit" id="returnSubmit" hidden>
+            <div class="grid-2">
+              <label class="field">
+                <span>طريقة الاسترداد</span>
+                <select id="refundMethod" class="input">
+                  <option value="cash">كاش من الدرج</option>
+                  <option value="credit">خصم من حساب عميل (آجل)</option>
+                </select>
+              </label>
+              <label class="field" id="refundCustomerWrap" hidden>
+                <span>العميل</span>
+                <select id="refundCustomer" class="input"></select>
+              </label>
+            </div>
+            <div class="row-actions spread">
+              <div class="return-total">إجمالي المرتجع: <strong id="returnTotal">0.00 ج.م</strong></div>
+              <button class="btn btn-danger" id="submitReturn">تسجيل المرتجع</button>
+            </div>
+          </div>
+        </div>
+
+        <aside class="card">
+          <h3 class="card-title">مرتجعات اليوم</h3>
+          <div id="returnsList" class="list-rows"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ======================= الآجل ======================= -->
+    <section class="view" data-view="credit">
+      <div class="page-head">
+        <div>
+          <h2>الآجل — دفتر العملاء</h2>
+          <p>كل عميل باسمه، ورصيد جاري، وكشف حساب جاهز للطباعة.</p>
+        </div>
+        <div class="page-head-actions">
+          <span class="pill">إجمالي المديونية: <b id="creditTotalPill">0.00 ج.م</b></span>
+          <button class="btn btn-primary" id="addCustomerBtn"><svg><use href="#i-plus"/></svg> عميل جديد</button>
+        </div>
+      </div>
+
+      <div class="credit-grid">
+        <aside class="card credit-list-card">
+          <label class="field">
+            <span>بحث بالاسم</span>
+            <input id="customerSearch" class="input" placeholder="اسم العميل…" autocomplete="off">
+          </label>
+          <div id="customerList" class="list-rows customer-list"></div>
+        </aside>
+
+        <div class="card" id="customerPanel">
+          <div class="empty">
+            <div class="empty-icon"><svg><use href="#i-book"/></svg></div>
+            <p>اختار عميل من القائمة</p>
+            <small>هتشوف رصيده وكل حركة عليه، وتقدر تسجل دفعة أو تطبع كشف حساب</small>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================= الوردية ======================= -->
+    <section class="view" data-view="shift">
+      <div class="page-head">
+        <div>
+          <h2>الوردية والخزنة</h2>
+          <p>افتح الوردية بعُهدة، واقفلها بالعدّ الفعلي — والنظام يقولك الفرق.</p>
+        </div>
+        <label class="print-mode">
+          <span>طباعة الفاتورة</span>
+          <select id="printMode">
+            <option value="none">بدون طباعة</option>
+            <option value="thermal">حرارية 80mm</option>
+            <option value="a4">A4</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="shift-grid">
+        <div class="card" id="shiftPanel"></div>
+        <aside class="card">
+          <h3 class="card-title">آخر الورديات</h3>
+          <div id="shiftHistory" class="list-rows"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ======================= التقرير ======================= -->
+    <section class="view" data-view="report">
+      <div class="page-head">
+        <div>
+          <h2>تقرير اليوم</h2>
+          <p id="reportSub">—</p>
+        </div>
+        <div class="page-head-actions">
+          <label class="inline-field">
+            <span>اليوم</span>
+            <input type="date" id="reportDate" class="input">
+          </label>
+          <button class="btn btn-ghost" id="reportRefresh">تحديث</button>
+          <button class="btn btn-ghost" id="reportPrint"><svg><use href="#i-print"/></svg> طباعة</button>
+        </div>
+      </div>
+
+      <div id="reportBody" class="report-body"></div>
+    </section>
+
+    <!-- ======================= الأصناف ======================= -->
+    <section class="view" data-view="products">
+      <div class="page-head">
+        <div>
+          <h2>الأصناف والمخزون</h2>
+          <p>الأسماء بالعربي، باركود، وحدة (قطعة/كيلو)، سعر شراء وبيع، ومخزون بحد أدنى.</p>
+        </div>
+        <div class="page-head-actions">
+          <label class="inline-field">
+            <span>بحث</span>
+            <input id="productSearch" class="input" placeholder="اسم أو باركود" autocomplete="off">
+          </label>
+          <label class="check"><input type="checkbox" id="lowOnly"> المخزون الناقص فقط</label>
+          <label class="check"><input type="checkbox" id="spiceOnly"> عطارة فقط</label>
+          <button class="btn btn-ghost" id="priceLogBtn">سجل تغييرات الأسعار</button>
+          <button class="btn btn-primary" id="addProductBtn"><svg><use href="#i-plus"/></svg> صنف جديد</button>
+        </div>
+      </div>
+
+      <div class="card serial-search">
+        <div class="serial-search-head">
+          <h3 class="card-title" style="margin:0">🔎 بحث بالسيريال (ضمان الأجهزة)</h3>
+          <div class="serial-search-row">
+            <input id="serialSearch" class="input" placeholder="اكتب السيريال…" autocomplete="off">
+          </div>
+        </div>
+        <div id="serialResults" class="serial-results"></div>
+      </div>
+      <div class="card">
+        <table class="table" id="productsTable">
+          <thead>
+            <tr>
+              <th>الصنف</th><th>الباركود</th><th>الوحدة</th><th>شراء</th><th>بيع</th><th>المخزون</th><th>الحد الأدنى</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="productsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<div id="modalRoot"></div>
+<div id="toasts" class="toasts"></div>
+<div id="printArea" class="print-area"></div>
+
+<script>
+(function () {
+  var btn = document.getElementById('themeBtn');
+  if (!btn) return;
+  btn.addEventListener('click', function () {
+    var root = document.documentElement;
+    var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = next;
+    try { localStorage.setItem('pos-theme', next); } catch (e) {}
+  });
+})();
+</script>
+<script src="/js/app.js" type="module"></script>
+</body>
+</html>

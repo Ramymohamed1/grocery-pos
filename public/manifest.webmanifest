@@ -1,0 +1,13 @@
+{
+  "name": "نظام كاشير البقالة",
+  "short_name": "الكاشير",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#eef2ee",
+  "theme_color": "#0f7a4d",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>نظام كاشير البقالة — قبل وبعد</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/landing/landing.css">
+<style>
+  .v3-head { padding-top: 64px; padding-bottom: 40px; }
+  .v3-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+  .v3-col { border: 1.5px solid var(--line-2); border-radius: var(--radius); background: var(--elevated); overflow: hidden; }
+  .v3-col header { padding: 18px 22px; border-bottom: 1px solid var(--line-2); display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .v3-col header b { font-size: 18px; font-weight: 600; }
+  .v3-col header span { font-size: 12px; color: var(--muted); }
+  .v3-old header { background: var(--surface-3); }
+  .v3-new { border-color: var(--accent); }
+  .v3-new header { background: var(--secondary); border-color: var(--secondary); }
+  .v3-new header b { color: var(--on-dark); }
+  .v3-new header span { color: var(--on-dark-muted); }
+  .v3-row { display: grid; grid-template-columns: 26px 1fr; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--line); align-items: start; }
+  .v3-row:last-child { border-bottom: 0; }
+  .v3-mark { font-size: 15px; line-height: 1.4; font-weight: 600; }
+  .v3-old .v3-mark { color: var(--danger); }
+  .v3-new .v3-mark { color: var(--accent); }
+  .v3-row b { display: block; font-size: 14.5px; font-weight: 600; margin-bottom: 3px; }
+  .v3-row span { font-size: 13.5px; color: var(--ink-2); line-height: 1.55; display: block; }
+  .v3-old .v3-row b { color: var(--muted); }
+  .v3-cta { display: grid; grid-template-columns: 1fr auto; gap: 24px; align-items: center; padding: 36px 0 0; }
+  @media (max-width: 860px) {
+    .v3-grid { grid-template-columns: 1fr; }
+    .v3-cta { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body class="lp-body">
+
+<header class="lp-head">
+  <div class="lp-head-in">
+    <div class="lp-brand">
+      <div class="brand-mark"><svg><use href="#i-cart"/></svg></div>
+      <div><b>بقالة النور</b> <span>· نظام الكاشير</span></div>
+    </div>
+    <div class="spacer"></div>
+    <a class="cta" href="#price" style="height:40px;padding:0 18px;font-size:14px">عايز أجربه</a>
+  </div>
+</header>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/></symbol>
+</svg>
+
+<section class="lp-wrap v3-head">
+  <span class="eyebrow">قبل وبعد</span>
+  <h1 class="display">نفس المحل،<br>ويومين مختلفين.</h1>
+  <p class="lede">مفيش كلام عن «الأفضل في مصر». دي الفروق اللي بتحس بيها في يوم شغل عادي.</p>
+</section>
+
+<section class="lp-wrap" style="padding-top:0">
+  <div class="v3-grid">
+    <div class="v3-col v3-old">
+      <header><b>المحل بدفتر</b><span>الطريقة القديمة</span></header>
+      <div class="v3-row"><div class="v3-mark">✕</div><div><b>البضاعة الناقصة</b><span>بتعرف إن الصنف خلص لما الزبون يطلبه وملقاهوش.</span></div></div>
+      <div class="v3-row"><div class="v3-mark">✕</div><div><b>آخر اليوم</b><span>بتعدّ الدرج، وتقارن بورقة، وتفضل مش متأكد فين الفرق.</span></div></div>
+      <div class="v3-row"><div class="v3-mark">✕</div><div><b>الآجل</b><span>أسماء وأرقام في دفتر، وكل مرة بتدوّر على صفحة العميل.</span></div></div>
+      <div class="v3-row"><div class="v3-mark">✕</div><div><b>المرتجع</b><span>بتحاول تفتكر الفاتورة، وبتخمّن السعر.</span></div></div>
+      <div class="v3-row"><div class="v3-mark">✕</div><div><b>تقرير اليوم</b><span>تحسبها بالآلة على ورق، وبعدين تكتبها في دفتر تاني.</span></div></div>
+      <div class="v3-row"><div class="v3-mark">✕</div><div><b>ضمان الأجهزة</b><span>ورقة بتضيع، ولما الجهاز يبوظ مفيش سيريال تدوّر بيه.</span></div></div>
+    </div>
+
+    <div class="v3-col v3-new">
+      <header><b>المحل بالنظام</b><span>نفس اليوم، بنظام الكاشير</span></header>
+      <div class="v3-row"><div class="v3-mark">✓</div><div><b>البضاعة الناقصة</b><span>كل صنف له حد أدنى، والأصناف اللي قربت تخلص في تقرير الصبح.</span></div></div>
+      <div class="v3-row"><div class="v3-mark">✓</div><div><b>آخر اليوم</b><span>الوردية بتفتح بعُهدة وتقفل بالعدّ الفعلي، والنظام يقولك الفرق بالجنيه.</span></div></div>
+      <div class="v3-row"><div class="v3-mark">✓</div><div><b>الآجل</b><span>كل عميل باسمه ورصيده، الدفعة تتخصم، وكشف الحساب جاهز للطباعة.</span></div></div>
+      <div class="v3-row"><div class="v3-mark">✓</div><div><b>المرتجع</b><span>ترجّع بالصنف والكمية والسبب، والبضاعة ترجع للمخزون.</span></div></div>
+      <div class="v3-row"><div class="v3-mark">✓</div><div><b>تقرير اليوم</b><span>جاهز بضغطة: مبيعات، نقدي ومحفظة وآجل، مرتجعات، وأكثر الأصناف مبيعًا.</span></div></div>
+      <div class="v3-row"><div class="v3-mark">✓</div><div><b>ضمان الأجهزة</b><span>كل جهاز بسيرياله ومدة ضمانه، وبتدوّر بالسيريال في ثانية.</span></div></div>
+    </div>
+  </div>
+
+  <div style="margin-top:32px">
+    <picture><source media="(max-width: 860px)" srcset="/landing-shot-mobile.png"><img class="screen" src="/landing-shot.png" alt="شاشة البيع" loading="lazy"></picture>
+  </div>
+
+  <div class="v3-cta" id="price">
+    <div class="price">
+      <div class="price-opt">
+        <span>مرة واحدة</span>
+        <div class="price-amt"><strong>4,900</strong><small>ج.م</small></div>
+      </div>
+      <div class="price-or">أو</div>
+      <div class="price-opt">
+        <span>شهري</span>
+        <div class="price-amt"><strong>299</strong><small>ج.م / شهر</small></div>
+      </div>
+      <div class="price-note">سعر مقترح للمراجعة — مش نهائي.</div>
+    </div>
+    <a class="cta" href="#">عايز أجربه</a>
+  </div>
+</section>
+
+<footer class="lp-wrap lp-foot" style="margin-top:48px">
+  <span>بقالة النور — نظام كاشير للبقالة والسوبر ماركت الصغير.</span>
+  <span>القاهرة · 2026</span>
+</footer>
+
+</body>
+</html>

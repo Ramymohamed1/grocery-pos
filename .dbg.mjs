@@ -1,0 +1,13 @@
+import puppeteer from 'puppeteer-core';
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',args:['--no-sandbox','--disable-dev-shm-usage','--lang=ar']});
+const p=await b.newPage();
+await p.setViewport({width:390,height:844,deviceScaleFactor:2});
+await p.goto('http://localhost:3000/landing/v2.html',{waitUntil:'networkidle2'});
+await p.evaluate(()=>document.fonts.ready); await sleep(700);
+const m=await p.evaluate(()=>({iw:innerWidth, ih:innerHeight, dw:document.documentElement.clientWidth, sw:document.documentElement.scrollWidth, dpr:devicePixelRatio, docdir:document.dir, bodyDir:getComputedStyle(document.body).direction}));
+console.log(JSON.stringify(m));
+const shot=await p.screenshot({encoding:'base64'});
+console.log('b64 len', shot.length);
+await p.screenshot({path:'/tmp/dbg.png'});
+await b.close();
