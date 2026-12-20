@@ -172,6 +172,8 @@ CREATE INDEX IF NOT EXISTS serials_product_idx ON sale_line_serials (product_id)
 CREATE TABLE IF NOT EXISTS returns (
   id                INTEGER PRIMARY KEY,
   shift_id          INTEGER NOT NULL REFERENCES shifts (id),
+  -- الفاتورة اللي المرتجع اتعمل عليها (اختياري: المرتجع ممكن يكون بدون فاتورة)
+  sale_id           INTEGER REFERENCES sales (id),
   created_at        TEXT    NOT NULL,
   reason            TEXT    NOT NULL CHECK (length(trim(reason)) > 0),
   refund_method     TEXT    NOT NULL CHECK (refund_method IN ('cash', 'credit')),
@@ -182,6 +184,7 @@ CREATE TABLE IF NOT EXISTS returns (
 );
 
 CREATE INDEX IF NOT EXISTS returns_created_idx ON returns (created_at);
+CREATE INDEX IF NOT EXISTS returns_sale_idx ON returns (sale_id);
 CREATE INDEX IF NOT EXISTS returns_shift_idx ON returns (shift_id);
 
 CREATE TABLE IF NOT EXISTS return_lines (

@@ -654,15 +654,16 @@ async function customerBalance(sale) {
 }
 
 /** يفتح الإيصال على الشاشة (شكل 80mm أبيض) + طباعة/واتساب */
-export async function showReceipt(sale, { pending = false, auto = false } = {}) {
+export async function showReceipt(sale, { pending = false, auto = false, reprint = false, extraNote = '', extraAction = '', onMountExtra = null } = {}) {
   const balance = await customerBalance(sale);
   const html = receiptHtml(sale, { pending, balancePiasters: balance });
   const methodLabel = METHOD_LABEL[sale.payment_method] || sale.payment_method;
   openModal({
-    title: pending ? 'فاتورة (معلّقة)' : `تم البيع — فاتورة #${sale.number}`,
+    title: pending ? 'فاتورة (معلّقة)' : (reprint ? `فاتورة #${sale.number}` : `تم البيع — فاتورة #${sale.number}`),
     wide: true,
     body: `
       ${pending ? `<div class="diff-box bad" style="margin:0"><span>مفيش اتصال — الفاتورة محفوظة على الجهاز</span><strong style="font-size:15px">هتتزامن أوتوماتيك</strong></div>` : ''}
+      ${extraNote || ''}
       <div class="sale-summary">
         <div class="kpi hero"><span>الإجمالي</span><strong>${money(sale.total_piasters)}</strong><small>${methodLabel}${sale.customer ? ' — ' + escapeHtml(sale.customer.name_ar) : ''}</small></div>
         <div class="kpi"><span>عدد الأصناف</span><strong>${sale.lines.length}</strong><small>${fmtTime(sale.created_at)}</small></div>
@@ -670,9 +671,10 @@ export async function showReceipt(sale, { pending = false, auto = false } = {}) 
       </div>
       <div class="receipt-slip">${html}</div>`,
     footer: `
-      <button class="btn btn-primary" id="printReceipt"><svg><use href="#i-print"/></svg> اطبع</button>
+      <button class="btn btn-primary" id="printReceipt"><svg><use href="#i-print"/></svg> ${reprint ? 'اطبع تاني' : 'اطبع'}</button>
       <button class="btn btn-ghost" id="waReceipt"><svg><use href="#i-share"/></svg> واتساب</button>
-      <button class="btn btn-ghost" data-close>فاتورة جديدة</button>`,
+      ${extraAction || ''}
+      <button class="btn btn-ghost" data-close>${reprint ? 'إغلاق' : 'فاتورة جديدة'}</button>`,
     onMount(wrap, close) {
       wrap.querySelector('#printReceipt').addEventListener('click', () => printHtml(receiptHtml(sale, { pending, balancePiasters: balance }), printMode() === 'a4' ? 'a4' : 'thermal'));
       wrap.querySelector('#waReceipt').addEventListener('click', async () => {
@@ -690,12 +692,13 @@ export async function showReceipt(sale, { pending = false, auto = false } = {}) 
         const url = `https://wa.me/${n}?text=${encodeURIComponent(receiptText(sale, balance))}`;
         window.open(url, '_blank', 'noopener');
       });
+      onMountExtra?.(wrap, close);
       wrap.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); close(); } });
       setTimeout(() => wrap.querySelector('#printReceipt')?.focus(), 60);
     },
   });
   const mode = printMode();
-  if (!pending && (mode === 'thermal' || mode === 'a4')) {
+  if (!pending && !reprint && (mode === 'thermal' || mode === 'a4')) {
     setTimeout(() => printHtml(receiptHtml(sale, { balancePiasters: balance }), mode), 350);
   }
 }

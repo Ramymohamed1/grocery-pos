@@ -1117,3 +1117,51 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
   .cart-row { padding-block: 10px; row-gap: 6px; }
   .cart-row .c-disc-cell { width: 92px; }
 }
+
+/* ------------------------------------------------------- شاشة الفواتير --- */
+.inv-filters {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  padding: 4px; margin-block: 2px var(--s3);
+  background: var(--surface-2, var(--surface));
+  border: 1px solid var(--line); border-radius: 12px;
+  width: fit-content; max-width: 100%;
+}
+.filter-btn {
+  min-height: 38px; padding: 0 14px;
+  border: 1px solid transparent; border-radius: 9px;
+  background: transparent; color: var(--muted);
+  font: inherit; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background .14s, color .14s, border-color .14s;
+}
+.filter-btn:hover { color: var(--ink); background: var(--surface); }
+.filter-btn.is-active {
+  background: var(--surface); color: var(--accent);
+  border-color: var(--line); box-shadow: var(--shadow-sm);
+}
+.filter-btn:focus-visible { outline: none; box-shadow: var(--ring); }
+
+#invSummary { margin-bottom: var(--s3); }
+
+#invTable tbody tr { cursor: pointer; }
+#invTable tbody tr:hover { background: var(--accent-soft); }
+#invTable tbody tr:focus-visible { outline: none; box-shadow: var(--ring); background: var(--accent-soft); }
+.inv-num { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inv-time { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.inv-open { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.inv-empty { text-align: center; color: var(--muted); padding: 26px 8px; }
+
+.inv-pager {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  margin-top: var(--s3);
+}
+.inv-pager .btn { min-height: 40px; }
+.inv-pager .btn[disabled] { opacity: .45; cursor: not-allowed; }
+
+@media (max-width: 900px) {
+  .inv-filters { width: 100%; }
+  .filter-btn { flex: 1 1 auto; padding: 0 8px; font-size: 12.5px; min-height: 40px; }
+  #invTable th:nth-child(3), #invTable td:nth-child(3) { display: none; } /* الكاشير */
+  #invTable th:last-child, #invTable td:last-child { display: none; } /* «عرض» — الصف نفسه بيتضغط */
+  #invTable { min-width: 460px; }
+  .inv-pager { justify-content: space-between; }
+}

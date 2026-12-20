@@ -35,6 +35,7 @@
   <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M8 10V7a4 4 0 0 1 7.6-1.7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
+  <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M5 3h14v18l-2.3-1.6L14.4 21 12 19.4 9.6 21 7.3 19.4 5 21z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M8.5 8h7M8.5 12h7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><path d="M21 3 10.5 13.5M21 3l-6.6 18-3.9-7.5L3 9.6 21 3z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
   <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3 9a14 14 0 0 1 18 0M6.5 12.5a9 9 0 0 1 11 0M10 16a4 4 0 0 1 4 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="19.5" r="1.2"/></symbol>
 </svg>
@@ -55,6 +56,7 @@
       <button class="tab" data-view="returns" role="tab"><svg><use href="#i-back"/></svg><span>مرتجع</span></button>
       <button class="tab" data-view="credit" role="tab"><svg><use href="#i-book"/></svg><span>الآجل</span></button>
       <button class="tab" data-view="shift" role="tab"><svg><use href="#i-cash"/></svg><span>الوردية</span></button>
+      <button class="tab" data-view="invoices" role="tab"><svg><use href="#i-receipt"/></svg><span>الفواتير</span></button>
       <button class="tab" data-view="report" role="tab"><svg><use href="#i-chart"/></svg><span>التقرير</span></button>
       <button class="tab" data-view="products" role="tab"><svg><use href="#i-box"/></svg><span>الأصناف</span></button>
     </nav>
@@ -302,6 +304,47 @@
     </section>
 
     <!-- ======================= التقرير ======================= -->
+    <!-- ======================= الفواتير ======================= -->
+    <section class="view" data-view="invoices">
+      <div class="page-head">
+        <div>
+          <h2>الفواتير</h2>
+          <p id="invSub">—</p>
+        </div>
+        <div class="page-head-actions">
+          <label class="inline-field">
+            <span>رقم الفاتورة</span>
+            <input id="invSearch" class="input" inputmode="numeric" placeholder="مثال: 12" autocomplete="off">
+          </label>
+        </div>
+      </div>
+
+      <div class="inv-filters" id="invFilters" role="group" aria-label="الفترة">
+        <button class="filter-btn is-active" data-range="today">اليوم</button>
+        <button class="filter-btn" data-range="yesterday">أمس</button>
+        <button class="filter-btn" data-range="7d">آخر ٧ أيام</button>
+        <button class="filter-btn" data-range="month">هذا الشهر</button>
+      </div>
+
+      <div class="kpi-grid" id="invSummary"></div>
+
+      <div class="card card-table">
+        <div class="table-scroll">
+          <table class="table" id="invTable">
+            <thead>
+              <tr>
+                <th>#</th><th>الوقت</th><th>الكاشير</th><th>الأصناف</th>
+                <th>الإجمالي</th><th>الدفع</th><th>الحالة</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="invBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="inv-pager" id="invPager" hidden></div>
+    </section>
+
     <section class="view" data-view="report">
       <div class="page-head">
         <div>
