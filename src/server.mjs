@@ -111,13 +111,11 @@ function saleReceipt(id) {
      WHERE s.id = ?`, id);
   if (!s) return null;
   const lines = all(db, `
-    SELECT id, product_id, line_kind, name_snapshot AS name_ar, barcode_snapshot AS barcode,
+    SELECT id, product_id, name_snapshot AS name_ar, barcode_snapshot AS barcode,
            unit_snapshot AS unit, unit_price_piasters, qty_milli,
            discount_piasters, gross_piasters, total_piasters
       FROM sale_lines WHERE sale_id = ? ORDER BY id`, id);
   for (const line of lines) {
-    line.components = all(db, `SELECT product_id, name_snapshot AS name_ar, unit_snapshot AS unit, qty_milli
-                                 FROM sale_line_components WHERE sale_line_id = ? ORDER BY id`, line.id);
     line.serials = all(db, `SELECT serial, warranty_months, warranty_until FROM sale_line_serials
                              WHERE sale_line_id = ? ORDER BY id`, line.id);
   }
@@ -248,30 +246,9 @@ function createSale(body) {
 
   const cashier = actorName(body);
 
-  // --- تجهيز السطور: صنف عادي أو خلطة عطارة ---
+  // --- تجهيز السطور: كل سطر صنف واحد ---
   const prepared = lines.map((raw) => {
     const discount = raw.discount_piasters == null ? 0 : needInt(raw.discount_piasters, 'discount_piasters', { min: 0 });
-
-    if (raw.line_kind === 'mix') {
-      const components = Array.isArray(raw.components) ? raw.components : [];
-      if (!components.length) throw bad('empty_mix', 'الخلطة محتاجة مكونات.');
-      if (components.length > 30) throw bad('big_mix', 'الخلطة فيها مكونات كتير أوي.');
-      const comps = components.map((c) => {
-        const p = getProduct(needInt(c.product_id, 'product_id', { min: 1 }));
-        if (!p) throw bad('unknown_product', 'في مكوّن في الخلطة مش موجود.');
-        return { product: p, qty_milli: needInt(c.qty_milli, 'qty_milli', { min: 1, max: 100_000_000 }) };
-      });
-      const total = needInt(raw.unit_price_piasters, 'unit_price_piasters', { min: 1 });
-      if (discount > total) throw bad('discount_too_big', 'الخصم أكبر من قيمة الخلطة.');
-      return {
-        kind: 'mix',
-        name: (raw.name_ar && String(raw.name_ar).trim()) || 'خلطة عطارة',
-        unit: 'mix', barcode: null, qty_milli: 1000,
-        unitPrice: total, purchasePrice: 0, discount,
-        gross: total, total: total - discount,
-        components: comps, serials: [], product: null,
-      };
-    }
 
     const p = getProduct(needInt(raw.product_id, 'product_id', { min: 1 }));
     if (!p) throw bad('unknown_product', 'الصنف غير موجود.');
@@ -303,11 +280,9 @@ function createSale(body) {
     }
 
     return {
-      kind: 'product',
       name: p.name_ar, unit: p.unit, barcode: p.barcode, qty_milli: qty,
       unitPrice: price, purchasePrice: p.purchase_price_piasters, discount,
-      gross, total: gross - discount,
-      components: [{ product: p, qty_milli: qty }], serials, product: p,
+      gross, total: gross - discount, serials, product: p,
     };
   });
 
@@ -318,10 +293,10 @@ function createSale(body) {
     // so the sale is kept: we top the shelf up and log the adjustment.
     if (offline) {
       for (const line of prepared) {
-        for (const comp of line.components) {
-          const p = getProduct(comp.product.id);
-          if (p.stock_milli < comp.qty_milli) {
-            const deficit = comp.qty_milli - p.stock_milli;
+        {
+          const p = getProduct(line.product.id);
+          if (p.stock_milli < line.qty_milli) {
+            const deficit = line.qty_milli - p.stock_milli;
             run(db, `INSERT INTO stock_adjustments (product_id, created_at, delta_milli, reason, actor)
                      VALUES (?, ?, ?, ?, ?)`, p.id, createdAt, deficit, 'تسوية مخزون بعد بيع أوفلاين', cashier);
             run(db, 'UPDATE products SET stock_milli = stock_milli + ? WHERE id = ?', deficit, p.id);
@@ -339,28 +314,21 @@ function createSale(body) {
     const saleId = Number(info.lastInsertRowid);
 
     const insertLine = db.prepare(`
-      INSERT INTO sale_lines (sale_id, product_id, line_kind, name_snapshot, barcode_snapshot, unit_snapshot,
+      INSERT INTO sale_lines (sale_id, product_id, name_snapshot, barcode_snapshot, unit_snapshot,
                               unit_price_piasters, purchase_price_piasters, qty_milli,
                               discount_piasters, gross_piasters, total_piasters)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    const insertComponent = db.prepare(`
-      INSERT INTO sale_line_components (sale_line_id, product_id, name_snapshot, unit_snapshot, qty_milli)
-      VALUES (?, ?, ?, ?, ?)`);
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const insertSerial = db.prepare(`
       INSERT INTO sale_line_serials (sale_line_id, product_id, serial, warranty_months, warranty_until, created_at)
       VALUES (?, ?, ?, ?, ?, ?)`);
 
     for (const line of prepared) {
       const lineInfo = insertLine.run(
-        saleId, line.product ? line.product.id : null, line.kind, line.name, line.barcode, line.unit,
+        saleId, line.product.id, line.name, line.barcode, line.unit,
         line.unitPrice, line.purchasePrice, line.qty_milli, line.discount, line.gross, line.total
       );
       const lineId = Number(lineInfo.lastInsertRowid);
 
-      // المكونات بتحرّك المخزون (الخلطة بتنقص كل مكوناتها)
-      for (const comp of line.components) {
-        insertComponent.run(lineId, comp.product.id, comp.product.name_ar, comp.product.unit, comp.qty_milli);
-      }
       for (const s of line.serials) {
         insertSerial.run(lineId, line.product.id, s.serial, s.warranty_months,
           addMonths(createdAt, s.warranty_months), createdAt);
@@ -481,29 +449,16 @@ function dailyReport(day) {
   const cashReturns = (returnsByMethod.find((r) => r.refund_method === 'cash') || { total: 0 }).total;
 
   const top = all(db, `
-    WITH comp AS (
-      SELECT sl.id AS line_id, sl.total_piasters AS line_total,
-             c.product_id, c.name_snapshot, c.qty_milli
-        FROM sale_lines sl
-        JOIN sale_line_components c ON c.sale_line_id = sl.id
-        JOIN sales s ON s.id = sl.sale_id
-       WHERE s.created_at >= ? AND s.created_at < ?
-    ), agg AS (
-      SELECT line_id, SUM(qty_milli) AS lq FROM comp GROUP BY line_id
-    )
-    SELECT c.product_id, MAX(c.name_snapshot) AS name_ar, p.unit,
-           SUM(c.qty_milli) AS qty_milli,
-           SUM(CAST(ROUND(c.line_total * 1.0 * c.qty_milli / a.lq) AS INTEGER)) AS revenue_piasters
-      FROM comp c
-      JOIN agg a ON a.line_id = c.line_id
-      JOIN products p ON p.id = c.product_id
-     GROUP BY c.product_id
+    SELECT sl.product_id, MAX(sl.name_snapshot) AS name_ar, p.unit,
+           SUM(sl.qty_milli) AS qty_milli,
+           SUM(sl.total_piasters) AS revenue_piasters
+      FROM sale_lines sl
+      JOIN sales s ON s.id = sl.sale_id
+      JOIN products p ON p.id = sl.product_id
+     WHERE s.created_at >= ? AND s.created_at < ?
+     GROUP BY sl.product_id
      ORDER BY revenue_piasters DESC
      LIMIT 10`, ...P);
-
-  const mixes = get(db, `SELECT COUNT(*) n, COALESCE(SUM(sl.total_piasters),0) v
-                           FROM sale_lines sl JOIN sales s ON s.id = sl.sale_id
-                          WHERE sl.line_kind = 'mix' AND s.created_at >= ? AND s.created_at < ?`, ...P);
 
   const returnedQty = all(db, `
     SELECT rl.product_id, SUM(rl.qty_milli) qty_milli
@@ -543,7 +498,6 @@ function dailyReport(day) {
     payments_collected: { count: payments.n, total_piasters: payments.total, cash_piasters: paymentsCash.total, wallet_piasters: paymentsWallet.total },
     cash_in_drawer_piasters: cashSales - cashReturns + paymentsCash.total,
     top_products: top,
-    mixes: { count: mixes.n, total_piasters: mixes.v },
     low_stock: lowStock,
     shifts,
   };
@@ -598,6 +552,8 @@ route('GET', '/api/state', () => {
     pending_credit_piasters: get(db, 'SELECT COALESCE(SUM(amount_piasters),0) v FROM credit_ledger').v,
     cashier_name: getSetting('cashier_name', 'الكاشير'),
     shop_name: getSetting('shop_name', 'بقالة النور'),
+    shop_phone: getSetting('shop_phone', ''),
+    print_mode: getSetting('print_mode', 'none'),
   };
 });
 
@@ -889,7 +845,7 @@ route('GET', '/api/settings', () => {
 });
 
 route('PUT', '/api/settings', ({ body }) => {
-  const allowed = ['shop_name', 'shop_address', 'shop_phone', 'cashier_name'];
+  const allowed = ['shop_name', 'shop_address', 'shop_phone', 'cashier_name', 'print_mode'];
   return tx(db, () => {
     for (const key of allowed) {
       if (body[key] == null) continue;

@@ -183,9 +183,16 @@ export const fmtDayKey = (day) => (day ? day.split('-').reverse().join('/') : ''
 
 // ----------------------------------------------------------------- print ---
 /** يطبع جزء معيّن من الصفحة (فاتورة / كشف حساب / تقرير) */
-export function printHtml(html) {
+export function printHtml(html, mode = 'thermal') {
   const area = document.getElementById('printArea');
   if (!area) return;
+  const thermal = document.getElementById('printThermal');
+  const a4 = document.getElementById('printA4');
+  if (thermal && a4) {
+    thermal.media = mode === 'a4' ? 'not all' : 'print';
+    a4.media = mode === 'a4' ? 'print' : 'not all';
+  }
+  area.dataset.mode = mode;
   area.innerHTML = html;
   const done = () => { area.innerHTML = ''; window.removeEventListener('afterprint', done); };
   window.addEventListener('afterprint', done);

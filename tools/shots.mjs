@@ -96,31 +96,6 @@ await sleep(900);
 await shot('06-receipt');
 await closeModal();
 
-await click('#mixBtn');
-await page.waitForSelector('#mixSearch');
-await typeIn('#mixName', 'خلطة شوربة عدس');
-const addComp = async (product, grams) => {
-  await typeIn('#mixSearch', product.name_ar.slice(0, 6));
-  await sleep(400);
-  await page.evaluate((id) => {
-    const row = document.querySelector(`#mixResults [data-mid="${id}"]`);
-    if (row) row.click();
-  }, product.id);
-  await sleep(300);
-  await typeIn('#mixQty', grams);
-  await click('#mixAdd');
-  await sleep(250);
-};
-await addComp(pepper, 50);
-await addComp(cumin, 100);
-await addComp(chili, 50);
-await sleep(350);
-await typeIn('#mixPrice', '75');
-await sleep(300);
-await shot('07-mix-builder');
-await click('#mixConfirm');
-await sleep(500);
-await shot('08-cart-with-mix');
 await click('[data-pay="cash"]');
 await page.waitForSelector('#tendered');
 await page.keyboard.press('Enter');

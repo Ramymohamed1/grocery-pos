@@ -1,0 +1,25 @@
+/* ==========================================================================
+   ورقة طباعة حرارية 80mm — أبيض وأسود، من غير ألوان ولا خلفيات
+   ========================================================================== */
+/* عرض الرول 80mm — الطول ثابت 120mm عشان درايفرات الطابعات بتقراه صح؛ المحتوى بيقف في أول 110mm */
+@page { size: 80mm 120mm; margin: 3mm 3mm 5mm; }
+
+html, body { background: #fff !important; }
+.print-area, .print-area * { color: #000 !important; background: transparent !important; box-shadow: none !important; }
+
+.print-area .receipt {
+  width: 74mm; max-width: 74mm; margin: 0 auto;
+  font-family: "Plex Arabic", system-ui, sans-serif;
+  font-size: 11px; line-height: 1.45;
+}
+.print-area .receipt h1 { font-size: 15px; font-weight: 700; text-align: center; margin: 0 0 3px; }
+.print-area .receipt .shop-meta { text-align: center; font-size: 10px; margin-bottom: 6px; }
+.print-area .receipt hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
+.print-area .receipt table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+.print-area .receipt th { text-align: right; font-size: 9.5px; border-bottom: 1px solid #000; padding: 3px 1px; font-weight: 600; }
+.print-area .receipt td { padding: 3px 1px; vertical-align: top; }
+.print-area .receipt td.num, .print-area .receipt th.num { text-align: left; direction: ltr; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.print-area .receipt .tot { display: flex; justify-content: space-between; font-size: 14px; font-weight: 700; padding: 4px 0; border-top: 1px solid #000; border-bottom: 1px solid #000; margin: 4px 0; }
+.print-area .receipt .row { display: flex; justify-content: space-between; font-size: 10.5px; }
+.print-area .receipt .small { font-size: 10px; text-align: center; margin-top: 6px; }
+.print-area .receipt .stamp { text-align: center; font-weight: 700; margin-top: 6px; border: 1px solid #000; padding: 3px; }

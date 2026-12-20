@@ -34,6 +34,19 @@ async function boot() {
   $('#shopName').textContent = cache.shop().name || SHOP.name;
   $('#cashierName').textContent = state.cashier;
 
+  // وضع الطباعة: افتراضي «بدون» — المحل اللي معندوش طابعة ميتعبش
+  const pm = $('#printMode');
+  if (pm) {
+    pm.value = cache.shop().print_mode || 'none';
+    pm.addEventListener('change', async () => {
+      cache.setShop({ ...cache.shop(), print_mode: pm.value });
+      try {
+        await api('/api/settings', { method: 'PUT', body: { print_mode: pm.value } });
+        toast('وضع الطباعة اتحدّث', 'ok');
+      } catch { toast('اتحفظ على الجهاز — هيتزامن لما النت يرجع', 'warn'); }
+    });
+  }
+
   wireShell();
   initSale();
   initScreens();
@@ -97,7 +110,6 @@ function wireShell() {
     else if (e.key === 'F3') { e.preventDefault(); setView('sale'); pay('cash'); }
     else if (e.key === 'F4') { e.preventDefault(); setView('sale'); pay('wallet'); }
     else if (e.key === 'F5') { e.preventDefault(); setView('sale'); pay('credit'); }
-    else if (e.key === 'F6') { e.preventDefault(); setView('sale'); $('#mixBtn')?.click(); }
     else if (e.key === 'F9') { e.preventDefault(); setView('returns'); }
     else if (e.key === 'F10') { e.preventDefault(); setView('report'); }
     else if (e.key === 'Escape' && !typing) { clearCart(true); }
@@ -155,11 +167,21 @@ export async function refreshState() {
     state.today = st.today;
     state.shift = st.shift;
     cache.setShift(st.shift);
+    if (st.print_mode || st.shop_phone || st.shop_name) {
+      cache.setShop({
+        ...cache.shop(),
+        name: st.shop_name || cache.shop().name,
+        phone: st.shop_phone || cache.shop().phone,
+        print_mode: st.print_mode || cache.shop().print_mode || 'none',
+      });
+    }
     if (st.cashier_name) {
       state.cashier = st.cashier_name;
       localStorage.setItem(CASHIER_KEY, st.cashier_name);
       $('#cashierName').textContent = st.cashier_name;
     }
+    const pmEl = $('#printMode');
+    if (pmEl) pmEl.value = cache.shop().print_mode || 'none';
     updateShiftChip();
     updateNetChip();
   } catch (err) {

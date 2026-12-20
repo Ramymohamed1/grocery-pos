@@ -164,41 +164,34 @@ async function main() {
   check('2 كيلو بسعر الشريحة الأرخص', bigUnit < smallUnit, `${bigUnit} < ${smallUnit}`);
   check('إجمالي 100 جرام = عشر سعر الكيلو', smallQty.data.sale.lines[0].total_piasters === Math.round(smallUnit / 10));
 
-  // ------------------------------------------------------------- mix ------
-  section('٧) خلطة عطارة من أكتر من صنف بسعر واحد');
+  // ------------------------------------------------- no mixes (removed) ----
+  section('٧) مفيش خلطات — كل سطر صنف واحد');
   const pepperBefore = (await get(`/api/products/${pepper.id}`)).data.product.stock_milli;
-  const chiliBefore = (await get(`/api/products/${chili.id}`)).data.product.stock_milli;
   const cuminBefore = (await get(`/api/products/${cumin.id}`)).data.product.stock_milli;
 
-  const mix = await post('/api/sales', {
+  const mixAttempt = await post('/api/sales', {
     payment_method: 'cash', tendered_piasters: 10000,
     lines: [{
-      line_kind: 'mix',
-      name_ar: 'خلطة شوربة عدس',
-      unit_price_piasters: 7500,   // 75 ج.م للخلطة
-      components: [
-        { product_id: pepper.id, qty_milli: 50 },
-        { product_id: cumin.id, qty_milli: 100 },
-        { product_id: chili.id, qty_milli: 50 },
-      ],
+      line_kind: 'mix', name_ar: 'خلطة شوربة عدس', unit_price_piasters: 7500,
+      components: [{ product_id: pepper.id, qty_milli: 50 }],
     }],
   });
-  if (!mix.data || !mix.data.sale) {
-    check('الخلطة اتباعت كسطر واحد', false, JSON.stringify(mix.data));
-    console.log(results.join('\n')); process.exit(1);
-  }
-  check('الخلطة اتباعت كسطر واحد', mix.data.sale.lines.length === 1, JSON.stringify(mix.data));
-  const mixLine = mix.data.sale.lines[0];
-  check('اسم الخلطة على الفاتورة', mixLine.name_ar === 'خلطة شوربة عدس');
-  check('الخلطة بسعر واحد (75 ج.م)', mixLine.total_piasters === 7500);
-  check('الخلطة فيها 3 مكونات', mixLine.components.length === 3);
+  check('طلب خلطة مرفوض', mixAttempt.status >= 400, JSON.stringify(mixAttempt.data));
+
+  const twoLines = await post('/api/sales', {
+    payment_method: 'cash', tendered_piasters: 20000,
+    lines: [
+      { product_id: pepper.id, qty_milli: 50 },
+      { product_id: cumin.id, qty_milli: 100 },
+    ],
+  });
+  check('سطرين متسجلين كسطرين', twoLines.status === 200 && twoLines.data.sale.lines.length === 2,
+    JSON.stringify(twoLines.data));
 
   const pepperAfter = (await get(`/api/products/${pepper.id}`)).data.product.stock_milli;
-  const chiliAfter = (await get(`/api/products/${chili.id}`)).data.product.stock_milli;
   const cuminAfter = (await get(`/api/products/${cumin.id}`)).data.product.stock_milli;
-  check('الفلفل نقص 50 جرام من المخزون', pepperAfter === pepperBefore - 50, `${pepperAfter}`);
-  check('الشطة نقصت 50 جرام', chiliAfter === chiliBefore - 50, `${chiliAfter}`);
-  check('الكمون نقص 100 جرام (بيع + خلطة)', cuminAfter === cuminBefore - 100, `${cuminAfter}`);
+  check('الفلفل نقص 50 جرام', pepperAfter === pepperBefore - 50, `${pepperAfter}`);
+  check('الكمون نقص 100 جرام', cuminAfter === cuminBefore - 100, `${cuminAfter}`);
 
   // ---------------------------------------------------------- serial ------
   section('٨) جهاز كهربائي بسيريال وضمان');
@@ -305,7 +298,6 @@ async function main() {
     r.cash_in_drawer_piasters === r.sales.cash_piasters - r.returns.cash_piasters + r.payments_collected.cash_piasters,
     `${r.cash_in_drawer_piasters}`);
   check('الأكثر مبيعًا موجود', r.top_products.length > 0);
-  check('الخلطة محسوبة في التقرير', r.mixes.count === 1, JSON.stringify(r.mixes));
   check('مخزون تحت الحد الأدنى متعرض', Array.isArray(r.low_stock));
 
   // ------------------------------------------------------ offline sync ----

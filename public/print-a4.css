@@ -1,0 +1,25 @@
+/* ==========================================================================
+   ورقة A4 — نفس بيانات الإيصال في جدول واضح، أبيض وأسود
+   ========================================================================== */
+@page { size: A4; margin: 14mm 14mm 16mm; }
+
+html, body { background: #fff !important; }
+.print-area, .print-area * { color: #000 !important; background: transparent !important; box-shadow: none !important; }
+
+.print-area .receipt {
+  width: 100%; max-width: none; margin: 0;
+  font-family: "Plex Arabic", system-ui, sans-serif;
+  font-size: 12px; line-height: 1.5;
+}
+.print-area .receipt h1 { font-size: 22px; font-weight: 700; text-align: center; margin: 0 0 4px; }
+.print-area .receipt .shop-meta { text-align: center; font-size: 11.5px; margin-bottom: 12px; }
+.print-area .receipt hr { border: 0; border-top: 1px solid #000; margin: 10px 0; }
+.print-area .receipt .meta-grid { display: flex; justify-content: space-between; gap: 24px; font-size: 11.5px; margin-bottom: 10px; }
+.print-area .receipt table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 6px 0 10px; }
+.print-area .receipt thead th { background: #fff; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; padding: 7px 6px; text-align: right; font-size: 11px; font-weight: 700; }
+.print-area .receipt tbody td { border-bottom: 1px solid #999; padding: 7px 6px; vertical-align: top; }
+.print-area .receipt td.num, .print-area .receipt th.num { text-align: left; direction: ltr; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.print-area .receipt .tot { display: flex; justify-content: space-between; font-size: 16px; font-weight: 700; padding: 8px 0; border-top: 2px solid #000; border-bottom: 2px solid #000; margin: 8px 0; }
+.print-area .receipt .row { display: flex; justify-content: space-between; font-size: 12px; }
+.print-area .receipt .small { font-size: 11px; text-align: center; margin-top: 14px; }
+.print-area .receipt .stamp { text-align: center; font-weight: 700; margin-top: 10px; border: 1.5px solid #000; padding: 6px; }

@@ -1,9 +1,13 @@
 // Service worker: keeps the app usable when the shop loses its connection.
-const CACHE = 'pos-shell-v3';
+const CACHE = 'pos-shell-v4';
 const SHELL = [
   '/', '/index.html', '/styles.css', '/manifest.webmanifest', '/icon.svg',
   '/js/app.js', '/js/sale.js', '/js/screens.js', '/js/returns.js',
   '/js/credit.js', '/js/ops.js', '/js/api.js', '/js/util.js',
+  '/fonts/plex-arabic-400.woff2', '/fonts/plex-arabic-500.woff2',
+  '/fonts/plex-arabic-600.woff2', '/fonts/plex-arabic-700.woff2',
+  '/fonts/plex-latin-400.woff2', '/fonts/plex-latin-500.woff2',
+  '/fonts/plex-latin-600.woff2', '/fonts/plex-latin-700.woff2',
 ];
 
 self.addEventListener('install', (event) => {

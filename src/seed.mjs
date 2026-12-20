@@ -122,7 +122,7 @@ export function seedIfEmpty(db, { force = false } = {}) {
   try {
     if (force) {
       db.exec(`
-        DELETE FROM sale_line_serials; DELETE FROM sale_line_components; DELETE FROM return_lines;
+        DELETE FROM sale_line_serials; DELETE FROM return_lines;
         DELETE FROM returns; DELETE FROM sale_lines; DELETE FROM sales; DELETE FROM credit_ledger;
         DELETE FROM customer_payments; DELETE FROM stock_adjustments; DELETE FROM price_history;
         DELETE FROM product_tiers; DELETE FROM products; DELETE FROM customers; DELETE FROM shifts;

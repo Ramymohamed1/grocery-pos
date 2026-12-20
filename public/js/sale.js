@@ -1,10 +1,10 @@
 // ============================================================================
-//  شاشة البيع: السلة، الباركود، الدفع، الفاتورة، الخلطات، السيريال
+//  شاشة البيع: السلة، الباركود، الدفع، الفاتورة، السيريال
 // ============================================================================
 import {
   $, money, egp, qtyLabel, qtyNumber, unitLabel, parseMoney, parseQty, stepFor,
   escapeHtml, toast, openModal, closeModal, isModalOpen, confirmDialog, debounce,
-  fmtDateTime, fmtTime, normalizeDigits, uid, printHtml,
+  fmtDateTime, fmtDate, fmtTime, normalizeDigits, uid, printHtml,
 } from './util.js';
 import { api, cache, conn, queueSale, outbox, syncOutbox, pendingCount, SHOP, OfflineError } from './api.js';
 import { state } from './app.js';
@@ -38,13 +38,8 @@ export function cartTotals() {
 }
 
 function recalcLine(line) {
-  if (line.kind === 'mix') {
-    line.qty_milli = 1000;
-    line.gross = line.unitPrice;
-  } else {
-    line.unitPrice = unitPriceOf(line.product, line.qty_milli);
-    line.gross = Math.round(line.unitPrice * line.qty_milli / 1000);
-  }
+  line.unitPrice = unitPriceOf(line.product, line.qty_milli);
+  line.gross = Math.round(line.unitPrice * line.qty_milli / 1000);
   if (line.discount > line.gross) line.discount = line.gross;
   line.total = line.gross - line.discount;
 }
@@ -74,7 +69,7 @@ export function addToCart(product, qtyMilli = null) {
 
 function changeQty(key, delta) {
   const line = state.cart.find((l) => l.key === key);
-  if (!line || line.kind === 'mix') return;
+  if (!line) return;
   line.qty_milli = Math.max(0, line.qty_milli + delta);
   if (line.qty_milli <= 0) state.cart = state.cart.filter((l) => l.key !== key);
   else recalcLine(line);
@@ -106,20 +101,6 @@ export function renderCart() {
     empty.hidden = true;
     body.innerHTML = state.cart.map((l) => {
       const active = l.key === state.activeKey ? 'is-active' : '';
-      if (l.kind === 'mix') {
-        return `
-        <div class="cart-row cart-row-mix ${active}" data-key="${l.key}">
-          <div class="ci-name">
-            <strong><svg class="inline-ico"><use href="#i-flask"/></svg> ${escapeHtml(l.name)}</strong>
-            <small class="mix-comp">${l.components.map((c) => `${escapeHtml(c.product.name_ar)} ${qtyNumber(c.qty_milli)} جم`).join(' · ')}</small>
-          </div>
-          <div class="stepper"><span class="mix-qty">خلطة</span></div>
-          <div class="c-disc-cell"><span class="disc-tag">خصم</span>
-            <input class="disc-input ${l.discount ? 'has-value' : ''}" data-act="disc" inputmode="decimal" value="${l.discount ? money(l.discount) : ''}" placeholder="0"></div>
-          <div class="ci-total">${money(l.total)}</div>
-          <button class="ci-del" data-act="del" aria-label="حذف">✕</button>
-        </div>`;
-      }
       const p = l.product;
       const per = p.unit === 'kilo' ? (l.entry === 'gram' ? 'جرام' : 'كجم') : 'قطعة';
       const shownQty = p.unit === 'kilo' && l.entry === 'gram' ? qtyNumber(l.qty_milli) : qtyNumber(l.qty_milli);
@@ -144,7 +125,7 @@ export function renderCart() {
         <div class="c-disc-cell">
           <span class="disc-tag">خصم</span>
           <input class="disc-input ${l.discount ? 'has-value' : ''}" data-act="disc" inputmode="decimal"
-                 value="${l.discount ? money(l.discount) : ''}" placeholder="0">
+                 value="${l.discount ? money(l.discount) : ''}" placeholder="خصم">
         </div>
         <div class="ci-total">${money(l.total)}</div>
         <button class="ci-del" data-act="del" aria-label="حذف">✕</button>
@@ -156,7 +137,7 @@ export function renderCart() {
   $('#tItems').textContent = String(t.items);
   $('#tSubtotal').textContent = egp(t.subtotal);
   $('#tDiscount').textContent = egp(t.discount);
-  $('#tTotal').textContent = egp(t.total);
+  $('#tTotal').textContent = money(t.total);
 }
 
 // --------------------------------------------------------------- scanning ---
@@ -336,7 +317,6 @@ export function initSale() {
   document.querySelectorAll('[data-pay]').forEach((b) => b.addEventListener('click', () => pay(b.dataset.pay)));
   $('#clearCartBtn').addEventListener('click', () => clearCart(true));
   $('#refreshLast').addEventListener('click', renderLastSales);
-  $('#mixBtn').addEventListener('click', mixModal);
 
   $('#lastSalesList').addEventListener('click', async (e) => {
     const row = e.target.closest('[data-sale]');
@@ -508,20 +488,12 @@ async function doSale({ payment_method, customer_id = null, tendered_piasters = 
     payment_method,
     customer_id,
     tendered_piasters,
-    lines: state.cart.map((l) => (l.kind === 'mix'
-      ? {
-        line_kind: 'mix',
-        name_ar: l.name,
-        unit_price_piasters: l.unitPrice,
-        discount_piasters: l.discount,
-        components: l.components.map((c) => ({ product_id: c.product.id, qty_milli: c.qty_milli })),
-      }
-      : {
-        product_id: l.product.id,
-        qty_milli: l.qty_milli,
-        discount_piasters: l.discount,
-        serials: serialsFor(l),
-      })),
+    lines: state.cart.map((l) => ({
+      product_id: l.product.id,
+      qty_milli: l.qty_milli,
+      discount_piasters: l.discount,
+      serials: serialsFor(l),
+    })),
   };
 
   const localSale = {
@@ -530,20 +502,12 @@ async function doSale({ payment_method, customer_id = null, tendered_piasters = 
     payment_method,
     cashier_name: state.cashier,
     customer: customer ? { id: customer.id, name_ar: customer.name_ar } : null,
-    lines: state.cart.map((l) => (l.kind === 'mix'
-      ? {
-        line_kind: 'mix', name_ar: l.name, unit: 'mix', qty_milli: 1000,
-        unit_price_piasters: l.unitPrice, gross_piasters: l.gross,
-        discount_piasters: l.discount, total_piasters: l.total,
-        components: l.components.map((c) => ({ name_ar: c.product.name_ar, unit: c.product.unit, qty_milli: c.qty_milli })),
-        serials: [],
-      }
-      : {
-        name_ar: l.product.name_ar, unit: l.product.unit, qty_milli: l.qty_milli,
-        unit_price_piasters: l.unitPrice, gross_piasters: l.gross,
-        discount_piasters: l.discount, total_piasters: l.total,
-        components: [], serials: serialsFor(l),
-      })),
+    lines: state.cart.map((l) => ({
+      name_ar: l.product.name_ar, unit: l.product.unit, qty_milli: l.qty_milli,
+      unit_price_piasters: l.unitPrice, gross_piasters: l.gross,
+      discount_piasters: l.discount, total_piasters: l.total,
+      serials: serialsFor(l),
+    })),
     subtotal_piasters: t.subtotal,
     discount_piasters: t.discount,
     total_piasters: t.total,
@@ -584,60 +548,116 @@ async function refreshAfterSale() {
 }
 
 // ----------------------------------------------------------------- receipt ---
-function receiptHtml(sale, { pending = false } = {}) {
+const METHOD_LABEL = { cash: 'نقدي', wallet: 'محفظة', credit: 'آجل' };
+const printMode = () => shop().print_mode || 'none';
+
+/** نص الفاتورة للواتساب — نفس بيانات الإيصال */
+export function receiptText(sale, balancePiasters) {
   const s = shop();
-  const methodLabel = { cash: 'نقدي', wallet: 'محفظة', credit: 'آجل' }[sale.payment_method] || sale.payment_method;
+  const L = [];
+  L.push(s.name || '');
+  L.push(`فاتورة #${sale.number}`);
+  L.push(`${fmtDateTime(sale.created_at)}`);
+  L.push(`الكاشير: ${sale.cashier_name || ''} · وردية #${sale.shift_id || ''}`);
+  L.push('————————————');
+  for (const l of sale.lines) {
+    L.push(`${l.name_ar}`);
+    L.push(`  ${qtyNumber(l.qty_milli)} ${unitLabel(l.unit)} × ${money(l.unit_price_piasters)} = ${money(l.total_piasters)}`);
+  }
+  L.push('————————————');
+  if (sale.discount_piasters) {
+    L.push(`الإجمالي قبل الخصم: ${money(sale.subtotal_piasters)}`);
+    L.push(`الخصم: ${money(sale.discount_piasters)}`);
+  }
+  L.push(`الإجمالي: ${money(sale.total_piasters)} ج.م`);
+  L.push(`الدفع: ${METHOD_LABEL[sale.payment_method] || sale.payment_method}`);
+  if (sale.payment_method === 'credit' && sale.customer) {
+    L.push(`العميل: ${sale.customer.name_ar}`);
+    if (balancePiasters != null) L.push(`المتبقي عليه: ${money(balancePiasters)} ج.م`);
+  }
+  L.push('');
+  L.push('شكرًا لتعاملكم معنا');
+  return L.join('\n');
+}
+
+/** رقم مصري -> صيغة دولية لواتساب */
+export function waNumber(raw) {
+  let d = String(raw || '').replace(/[^\d]/g, '');
+  if (!d) return '';
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('20')) return d;
+  if (d.startsWith('0')) return '20' + d.slice(1);
+  if (d.length === 10) return '20' + d;
+  return d;
+}
+
+function receiptHtml(sale, { pending = false, balancePiasters = null } = {}) {
+  const s = shop();
+  const methodLabel = METHOD_LABEL[sale.payment_method] || sale.payment_method;
+  const a4 = (document.getElementById('printA4')?.media === 'print');
   return `
-  <div class="receipt">
-    <h1>${escapeHtml(s.name)}</h1>
-    <div class="shop-meta">${escapeHtml(s.tagline)}<br>${escapeHtml(s.address)}<br>ت: ${escapeHtml(s.phone)}</div>
+  <div class="receipt${a4 ? ' receipt-a4' : ''}">
+    <h1>${escapeHtml(s.name || '')}</h1>
+    <div class="shop-meta">${escapeHtml(s.tagline || '')}<br>${escapeHtml(s.address || '')}<br>${s.phone ? 'ت: ' + escapeHtml(s.phone) : ''}</div>
     <hr>
-    <div style="display:flex;justify-content:space-between;font-size:11px">
-      <span>فاتورة #${escapeHtml(sale.number)}</span><span>${fmtDateTime(sale.created_at)}</span>
+    <div class="meta-grid">
+      <div>
+        <div class="row"><span>فاتورة</span><span>#${escapeHtml(sale.number)}</span></div>
+        <div class="row"><span>التاريخ</span><span>${fmtDate(sale.created_at)} · ${fmtTime(sale.created_at)}</span></div>
+      </div>
+      <div>
+        <div class="row"><span>الكاشير</span><span>${escapeHtml(sale.cashier_name || '')}</span></div>
+        <div class="row"><span>الوردية</span><span>#${escapeHtml(String(sale.shift_id || ''))}</span></div>
+      </div>
     </div>
-    <div style="display:flex;justify-content:space-between;font-size:11px">
-      <span>الكاشير: ${escapeHtml(sale.cashier_name || '')}</span>
-      <span>${methodLabel}</span>
-    </div>
-    ${sale.customer ? `<div style="font-size:11px;margin-top:2px">العميل: ${escapeHtml(sale.customer.name_ar)} (آجل)</div>` : ''}
     ${pending ? '<div class="stamp">نسخة معلّقة — لم تتزامن بعد</div>' : ''}
     <hr>
     <table>
-      <thead><tr><th>الصنف</th><th class="num">كمية</th><th class="num">سعر</th><th class="num">إجمالي</th></tr></thead>
+      <thead><tr><th>الصنف</th><th class="num">الكمية</th><th class="num">السعر</th><th class="num">الإجمالي</th></tr></thead>
       <tbody>
         ${sale.lines.map((l) => `
           <tr>
             <td>
               ${escapeHtml(l.name_ar)}
-              ${l.discount_piasters ? `<br><span style="font-size:10px">خصم ${money(l.discount_piasters)}</span>` : ''}
-              ${l.components && l.components.length > 1
-                ? `<br><span style="font-size:9.5px">${l.components.map((c) => `${escapeHtml(c.name_ar)} ${qtyNumber(c.qty_milli)}${c.unit === 'kilo' ? ' جم' : ''}`).join(' + ')}</span>`
-                : ''}
+              ${l.discount_piasters ? `<br><span style="font-size:9.5px">خصم ${money(l.discount_piasters)}</span>` : ''}
               ${l.serials && l.serials.length
-                ? l.serials.map((s2) => `<br><span style="font-size:9.5px">سيريال: ${escapeHtml(s2.serial)}${s2.warranty_until ? ` — ضمان حتى ${String(s2.warranty_until).slice(0, 10)}` : ''}</span>`).join('')
+                ? l.serials.map((s2) => `<br><span style="font-size:9px">سيريال: ${escapeHtml(s2.serial)}${s2.warranty_until ? ` — ضمان حتى ${String(s2.warranty_until).slice(0, 10)}` : ''}</span>`).join('')
                 : ''}
             </td>
-            <td class="num">${l.unit === 'mix' ? '—' : qtyNumber(l.qty_milli)}</td>
+            <td class="num">${qtyNumber(l.qty_milli)} ${unitLabel(l.unit)}</td>
             <td class="num">${money(l.unit_price_piasters)}</td>
             <td class="num">${money(l.total_piasters)}</td>
           </tr>`).join('')}
       </tbody>
     </table>
     <hr>
-    ${sale.discount_piasters ? `<div style="display:flex;justify-content:space-between;font-size:11.5px"><span>الإجمالي قبل الخصم</span><span>${money(sale.subtotal_piasters)}</span></div>
-      <div style="display:flex;justify-content:space-between;font-size:11.5px"><span>الخصم</span><span>${money(sale.discount_piasters)}</span></div>` : ''}
+    ${sale.discount_piasters ? `<div class="row"><span>الإجمالي قبل الخصم</span><span>${money(sale.subtotal_piasters)}</span></div>
+      <div class="row"><span>الخصم</span><span>${money(sale.discount_piasters)}</span></div>` : ''}
     <div class="tot"><span>الإجمالي</span><span>${money(sale.total_piasters)} ج.م</span></div>
-    ${sale.tendered_piasters != null ? `<div style="display:flex;justify-content:space-between;font-size:11.5px"><span>المدفوع</span><span>${money(sale.tendered_piasters)}</span></div>
-      <div style="display:flex;justify-content:space-between;font-size:11.5px"><span>الباقي</span><span>${money(sale.change_piasters)}</span></div>` : ''}
+    ${sale.tendered_piasters != null ? `<div class="row"><span>المدفوع</span><span>${money(sale.tendered_piasters)}</span></div>
+      <div class="row"><span>الباقي</span><span>${money(sale.change_piasters)}</span></div>` : ''}
+    <div class="row"><span>طريقة الدفع</span><span>${methodLabel}</span></div>
+    ${sale.payment_method === 'credit' && sale.customer ? `<div class="row"><span>العميل</span><span>${escapeHtml(sale.customer.name_ar)}</span></div>
+      ${balancePiasters != null ? `<div class="row"><span>المتبقي عليه</span><span>${money(balancePiasters)} ج.م</span></div>` : ''}` : ''}
     <hr>
-    <div class="small">شكرًا لتعاملكم معنا — ${escapeHtml(s.name)}</div>
-    <div class="small">الأسعار تشمل ضريبة القيمة المضافة</div>
+    <div class="small">شكرًا لتعاملكم معنا</div>
   </div>`;
 }
 
-export function showReceipt(sale, { pending = false } = {}) {
-  const html = receiptHtml(sale, { pending });
-  const methodLabel = { cash: 'نقدي', wallet: 'محفظة', credit: 'آجل' }[sale.payment_method] || sale.payment_method;
+async function customerBalance(sale) {
+  if (sale.payment_method !== 'credit' || !sale.customer) return null;
+  try {
+    const res = await api(`/api/customers/${sale.customer.id}`);
+    const c = res.customer || res;
+    return c.balance_piasters ?? c.balance ?? null;
+  } catch { return null; }
+}
+
+/** يفتح الإيصال على الشاشة (شكل 80mm أبيض) + طباعة/واتساب */
+export async function showReceipt(sale, { pending = false, auto = false } = {}) {
+  const balance = await customerBalance(sale);
+  const html = receiptHtml(sale, { pending, balancePiasters: balance });
+  const methodLabel = METHOD_LABEL[sale.payment_method] || sale.payment_method;
   openModal({
     title: pending ? 'فاتورة (معلّقة)' : `تم البيع — فاتورة #${sale.number}`,
     wide: true,
@@ -648,154 +668,36 @@ export function showReceipt(sale, { pending = false } = {}) {
         <div class="kpi"><span>عدد الأصناف</span><strong>${sale.lines.length}</strong><small>${fmtTime(sale.created_at)}</small></div>
         ${sale.change_piasters != null && sale.change_piasters >= 0 ? `<div class="kpi warn"><span>الباقي</span><strong>${money(sale.change_piasters)}</strong><small>لازم يترد للعميل</small></div>` : ''}
       </div>
-      <div style="flex:0 0 auto;max-height:44vh;overflow:auto;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:10px">
-        ${html}
-      </div>`,
+      <div class="receipt-slip">${html}</div>`,
     footer: `
-      <button class="btn btn-primary" id="printReceipt"><svg><use href="#i-print"/></svg> طباعة الفاتورة</button>
+      <button class="btn btn-primary" id="printReceipt"><svg><use href="#i-print"/></svg> اطبع</button>
+      <button class="btn btn-ghost" id="waReceipt"><svg><use href="#i-share"/></svg> واتساب</button>
       <button class="btn btn-ghost" data-close>فاتورة جديدة</button>`,
     onMount(wrap, close) {
-      wrap.querySelector('#printReceipt').addEventListener('click', () => printHtml(html));
+      wrap.querySelector('#printReceipt').addEventListener('click', () => printHtml(receiptHtml(sale, { pending, balancePiasters: balance }), printMode() === 'a4' ? 'a4' : 'thermal'));
+      wrap.querySelector('#waReceipt').addEventListener('click', async () => {
+        let phone = sale.customer?.phone || '';
+        if (!phone && sale.customer) {
+          try { const r = await api(`/api/customers/${sale.customer.id}`); phone = (r.customer || r).phone || ''; } catch { /* ignore */ }
+        }
+        if (!phone) {
+          const typed = window.prompt('رقم واتساب العميل (01xxxxxxxxx):', '');
+          if (!typed) return;
+          phone = typed;
+        }
+        const n = waNumber(phone);
+        if (!n) { toast('الرقم مش صحيح', 'err'); return; }
+        const url = `https://wa.me/${n}?text=${encodeURIComponent(receiptText(sale, balance))}`;
+        window.open(url, '_blank', 'noopener');
+      });
       wrap.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); close(); } });
       setTimeout(() => wrap.querySelector('#printReceipt')?.focus(), 60);
     },
   });
-}
-
-// ------------------------------------------------------------------- mixes ---
-function mixModal() {
-  const draft = [];
-  let picked = null;
-
-  const priceOf = (product, qty) => Math.round(unitPriceOf(product, qty) * qty / 1000);
-
-  openModal({
-    title: 'خلطة عطارة — أصناف كتير بسعر واحد',
-    wide: true,
-    body: `
-      <label class="field"><span>اسم الخلطة</span>
-        <input id="mixName" class="input" value="خلطة عطارة" autofocus></label>
-      <label class="field"><span>أضف مكوّن (ابحث بالاسم)</span>
-        <input id="mixSearch" class="input" placeholder="فلفل، كمون، شطة…" autocomplete="off"></label>
-      <div class="results" id="mixResults" hidden></div>
-      <div id="mixPickRow" class="mix-pick" hidden>
-        <span id="mixPickName" class="mix-pick-name"></span>
-        <div class="mix-pick-qty">
-          <input id="mixQty" class="input" inputmode="numeric" value="100">
-          <span class="muted">جرام</span>
-        </div>
-        <button class="btn btn-ghost" id="mixAdd">إضافة</button>
-      </div>
-      <div class="cart-wrap" style="min-height:0">
-        <div class="cart-head" style="grid-template-columns:1fr 110px 110px 40px">
-          <span>المكوّن</span><span>الوزن</span><span>القيمة</span><span></span>
-        </div>
-        <div id="mixBody" class="cart-body"></div>
-      </div>
-      <div class="grid-2">
-        <label class="field"><span>سعر الخلطة للعميل (ج.م)</span>
-          <input id="mixPrice" class="input input-lg" inputmode="decimal" value="0">
-          <small class="muted" id="mixSum"></small>
-        </label>
-        <div class="field"><span>&nbsp;</span>
-          <button class="btn btn-ghost" id="mixUseSum">استخدم سعر المكونات</button>
-        </div>
-      </div>`,
-    footer: `<button class="btn btn-primary" id="mixConfirm" style="flex:1">أضف الخلطة للفاتورة</button>`,
-    onMount(wrap, close) {
-      const results = wrap.querySelector('#mixResults');
-      const search = wrap.querySelector('#mixSearch');
-      const pickRow = wrap.querySelector('#mixPickRow');
-      const body = wrap.querySelector('#mixBody');
-
-      const paintDraft = () => {
-        body.innerHTML = draft.length ? draft.map((d, i) => `
-          <div class="cart-row" style="grid-template-columns:1fr 110px 110px 40px">
-            <div class="ci-name"><strong>${escapeHtml(d.product.name_ar)}</strong>
-              <small>${money(unitPriceOf(d.product, d.qty_milli))} ج.م / كجم</small></div>
-            <div class="num">${d.qty_milli} جم</div>
-            <div class="ci-total">${money(d.value)}</div>
-            <button class="ci-del" data-mi="${i}">✕</button>
-          </div>`).join('') : '<p class="muted" style="padding:12px;font-size:13px">لسه مفيش مكونات</p>';
-        const sum = draft.reduce((a, d) => a + d.value, 0);
-        wrap.querySelector('#mixSum').textContent = `مجموع المكونات: ${money(sum)} ج.م`;
-        const priceInput = wrap.querySelector('#mixPrice');
-        if (!priceInput.dataset.touched) priceInput.value = money(sum).replace(/,/g, '');
-      };
-
-      body.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-mi]');
-        if (!btn) return;
-        draft.splice(Number(btn.dataset.mi), 1);
-        paintDraft();
-      });
-
-      search.addEventListener('input', debounce(() => {
-        const term = normalizeDigits(search.value).trim();
-        if (!term) { results.hidden = true; results.innerHTML = ''; return; }
-        const rows = state.products.filter((p) => p.unit === 'kilo' && p.name_ar.includes(term)).slice(0, 8);
-        results.hidden = false;
-        results.innerHTML = rows.map((p) => `
-          <button class="result" data-mid="${p.id}">
-            <span class="result-main"><strong>${escapeHtml(p.name_ar)}</strong>
-              <small>${money(p.sale_price_piasters)} ج.م / كجم</small></span>
-            <span class="result-side"><span class="result-stock">${qtyLabel(p.stock_milli, p.unit)}</span></span>
-          </button>`).join('') || '<div class="result">مفيش صنف بالاسم ده</div>';
-      }, 100));
-
-      results.addEventListener('click', (e) => {
-        const row = e.target.closest('[data-mid]');
-        if (!row) return;
-        picked = state.products.find((p) => p.id === Number(row.dataset.mid));
-        wrap.querySelector('#mixPickName').textContent = picked.name_ar;
-        pickRow.hidden = false;
-        results.hidden = true;
-        search.value = '';
-        wrap.querySelector('#mixQty').focus();
-        wrap.querySelector('#mixQty').select();
-      });
-
-      const addComponent = () => {
-        if (!picked) return;
-        const grams = Number(normalizeDigits(wrap.querySelector('#mixQty').value)) || 0;
-        if (grams <= 0) { toast('اكتب وزن صحيح بالجرام', 'warn'); return; }
-        draft.push({ product: picked, qty_milli: grams, value: priceOf(picked, grams) });
-        picked = null;
-        pickRow.hidden = true;
-        paintDraft();
-        search.focus();
-      };
-      wrap.querySelector('#mixAdd').addEventListener('click', addComponent);
-      wrap.querySelector('#mixQty').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addComponent(); } });
-
-      const priceInput = wrap.querySelector('#mixPrice');
-      priceInput.addEventListener('input', () => { priceInput.dataset.touched = '1'; });
-      wrap.querySelector('#mixUseSum').addEventListener('click', () => {
-        delete priceInput.dataset.touched;
-        paintDraft();
-      });
-
-      wrap.querySelector('#mixConfirm').addEventListener('click', () => {
-        if (!draft.length) { toast('الخلطة محتاجة مكون واحد على الأقل', 'warn'); return; }
-        const price = parseMoney(priceInput.value);
-        if (!price || price <= 0) { toast('اكتب سعر الخلطة', 'warn'); return; }
-        const line = {
-          key: uid(), kind: 'mix',
-          name: wrap.querySelector('#mixName').value.trim() || 'خلطة عطارة',
-          components: draft.map((d) => ({ product: d.product, qty_milli: d.qty_milli })),
-          unitPrice: price, qty_milli: 1000, discount: 0, gross: price, total: price,
-          entry: 'kilo', serials: [], serialText: '',
-        };
-        state.cart.unshift(line);
-        state.activeKey = line.key;
-        renderCart();
-        close();
-        toast('الخلطة اتضافت للفاتورة', 'ok');
-      });
-
-      paintDraft();
-    },
-  });
+  const mode = printMode();
+  if (!pending && (mode === 'thermal' || mode === 'a4')) {
+    setTimeout(() => printHtml(receiptHtml(sale, { balancePiasters: balance }), mode), 350);
+  }
 }
 
 // --------------------------------------------------------------- last sales ---

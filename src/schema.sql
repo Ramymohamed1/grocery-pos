@@ -132,15 +132,14 @@ CREATE INDEX IF NOT EXISTS sales_created_idx ON sales (created_at);
 CREATE INDEX IF NOT EXISTS sales_shift_idx ON sales (shift_id);
 CREATE INDEX IF NOT EXISTS sales_customer_idx ON sales (customer_id);
 
--- سطور الفاتورة: صنف عادي (line_kind='product') أو خلطة (line_kind='mix')
+-- سطور الفاتورة: كل سطر صنف واحد
 CREATE TABLE IF NOT EXISTS sale_lines (
   id                      INTEGER PRIMARY KEY,
   sale_id                 INTEGER NOT NULL REFERENCES sales (id) ON DELETE CASCADE,
-  product_id              INTEGER REFERENCES products (id),   -- NULL for a mix
-  line_kind               TEXT    NOT NULL DEFAULT 'product' CHECK (line_kind IN ('product', 'mix')),
+  product_id              INTEGER NOT NULL REFERENCES products (id),
   name_snapshot           TEXT    NOT NULL,
   barcode_snapshot        TEXT,
-  unit_snapshot           TEXT    NOT NULL CHECK (unit_snapshot IN ('piece', 'kilo', 'mix')),
+  unit_snapshot           TEXT    NOT NULL CHECK (unit_snapshot IN ('piece', 'kilo')),
   unit_price_piasters     INTEGER NOT NULL CHECK (unit_price_piasters >= 0),
   purchase_price_piasters INTEGER NOT NULL DEFAULT 0 CHECK (purchase_price_piasters >= 0),
   qty_milli               INTEGER NOT NULL CHECK (qty_milli > 0),
@@ -148,26 +147,11 @@ CREATE TABLE IF NOT EXISTS sale_lines (
   gross_piasters          INTEGER NOT NULL CHECK (gross_piasters >= 0),
   total_piasters          INTEGER NOT NULL CHECK (total_piasters >= 0),
   CHECK (discount_piasters <= gross_piasters),
-  CHECK (total_piasters = gross_piasters - discount_piasters),
-  CHECK (line_kind <> 'product' OR product_id IS NOT NULL)
+  CHECK (total_piasters = gross_piasters - discount_piasters)
 );
 
 CREATE INDEX IF NOT EXISTS sale_lines_sale_idx ON sale_lines (sale_id);
 CREATE INDEX IF NOT EXISTS sale_lines_product_idx ON sale_lines (product_id);
-
--- مكونات السطر: كل سطر عادي له مكوّن واحد، والخلطة لها مكوّنات كتير.
--- المخزون بيتحرك من هنا، فالخلطة بتنقص كل مكوناتها.
-CREATE TABLE IF NOT EXISTS sale_line_components (
-  id            INTEGER PRIMARY KEY,
-  sale_line_id  INTEGER NOT NULL REFERENCES sale_lines (id) ON DELETE CASCADE,
-  product_id    INTEGER NOT NULL REFERENCES products (id),
-  name_snapshot TEXT    NOT NULL,
-  unit_snapshot TEXT    NOT NULL CHECK (unit_snapshot IN ('piece', 'kilo')),
-  qty_milli     INTEGER NOT NULL CHECK (qty_milli > 0)
-);
-
-CREATE INDEX IF NOT EXISTS slc_line_idx ON sale_line_components (sale_line_id);
-CREATE INDEX IF NOT EXISTS slc_product_idx ON sale_line_components (product_id);
 
 -- سيريال وضمان (الأجهزة الكهربائية)
 CREATE TABLE IF NOT EXISTS sale_line_serials (
@@ -285,13 +269,13 @@ WHEN (SELECT status FROM shifts WHERE id = NEW.shift_id) IS NOT 'open'
 BEGIN SELECT RAISE(ABORT, 'shift_not_open'); END;
 
 -- --- stock: cannot sell what you do not have ------------------------------
-CREATE TRIGGER IF NOT EXISTS component_stock_guard
-BEFORE INSERT ON sale_line_components
+CREATE TRIGGER IF NOT EXISTS sale_line_stock_guard
+BEFORE INSERT ON sale_lines
 WHEN (SELECT stock_milli FROM products WHERE id = NEW.product_id) < NEW.qty_milli
 BEGIN SELECT RAISE(ABORT, 'insufficient_stock'); END;
 
-CREATE TRIGGER IF NOT EXISTS component_stock_apply
-AFTER INSERT ON sale_line_components
+CREATE TRIGGER IF NOT EXISTS sale_line_stock_apply
+AFTER INSERT ON sale_lines
 BEGIN
   UPDATE products
      SET stock_milli = stock_milli - NEW.qty_milli,
@@ -299,20 +283,20 @@ BEGIN
    WHERE id = NEW.product_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS component_stock_restore
-AFTER DELETE ON sale_line_components
+CREATE TRIGGER IF NOT EXISTS sale_line_stock_restore
+AFTER DELETE ON sale_lines
 BEGIN
   UPDATE products SET stock_milli = stock_milli + OLD.qty_milli WHERE id = OLD.product_id;
 END;
 
 -- --- returns: never more than was sold -----------------------------------
--- Counts every component of every line, so a spice sold inside a mix counts
--- as sold too. Raises and rolls back the whole return.
+-- Counts what was actually sold of that product. Raises and rolls back
+-- the whole return.
 CREATE TRIGGER IF NOT EXISTS return_line_cannot_exceed_sold
 BEFORE INSERT ON return_lines
 WHEN NEW.qty_milli
      + (SELECT COALESCE(SUM(qty_milli), 0) FROM return_lines WHERE product_id = NEW.product_id)
-     > (SELECT COALESCE(SUM(qty_milli), 0) FROM sale_line_components WHERE product_id = NEW.product_id)
+     > (SELECT COALESCE(SUM(qty_milli), 0) FROM sale_lines WHERE product_id = NEW.product_id)
 BEGIN SELECT RAISE(ABORT, 'return_exceeds_sold'); END;
 
 CREATE TRIGGER IF NOT EXISTS return_line_stock_apply
