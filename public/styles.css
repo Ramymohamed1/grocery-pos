@@ -67,6 +67,7 @@
   --warn: #8a5a00;      --warn-soft: #faefd7;  --warn-line: #e8d3a4;
   --credit: #5a3a8c;    --credit-soft: #efeaf8; --credit-line: #d6cbec;
   --danger: #9e2020;    --danger-soft: #fae9e7; --danger-line: #edc6c1;
+  --ok: #1a6b3c;        --ok-soft: #e6f3ea;     --ok-line: #c2dfcd;
   --info: #2b5f9e;      --info-soft: #e8f0fa;   --info-line: #cbd9ee;
 
   /* شكل */
@@ -116,6 +117,7 @@
   --warn: #f0b54c;      --warn-soft: rgba(240, 181, 76, .12);  --warn-line: rgba(240, 181, 76, .32);
   --credit: #b7a0ff;    --credit-soft: rgba(183, 160, 255, .12); --credit-line: rgba(183, 160, 255, .3);
   --danger: #ff7a6e;    --danger-soft: rgba(255, 122, 110, .12); --danger-line: rgba(255, 122, 110, .3);
+  --ok: #57c98a;        --ok-soft: rgba(87, 201, 138, .13);     --ok-line: rgba(87, 201, 138, .32);
   --info: #7fb0ff;      --info-soft: rgba(127, 176, 255, .12);   --info-line: rgba(127, 176, 255, .3);
 
   --radius: 16px;
@@ -177,10 +179,16 @@ kbd {
 .num, .money { font-variant-numeric: tabular-nums; direction: ltr; }
 
 /* ------------------------------------------------------------------- shell */
-.app { min-height: 100dvh; display: flex; flex-direction: column; }
+.app { height: 100dvh; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+html, body { height: 100%; }
+main { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+/* كل قسم هو حاوية السكرول بتاعته — الهيدر والبار السفلي براه تماماً */
+.view.is-active { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.view[data-view="sale"].is-active { display: flex; flex-direction: column; overflow: hidden; }
+.view[data-view="sale"] .sale-grid { min-height: 0; }
 
 .topbar {
-  position: sticky; top: 0; z-index: 50;
+  position: relative; z-index: 50; flex: 0 0 auto;
   display: flex; align-items: stretch; gap: var(--s5);
   height: 64px;
   padding: 0 var(--s5);
@@ -546,7 +554,7 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 /* لوحة الدفع */
 .sale-right {
   display: flex; flex-direction: column; gap: 0;
-  position: sticky; top: calc(var(--navh) + var(--s4)); align-self: stretch;
+  position: sticky; top: 0; align-self: stretch;
   background: var(--surface);
   border: 1px solid var(--line-2);
   border-radius: var(--radius);
@@ -699,7 +707,7 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 
 /* ---------------------------------------------------------------- credit --- */
 .credit-grid { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 16px; align-items: start; }
-.credit-list-card { position: sticky; top: 84px; }
+.credit-list-card { position: sticky; top: 0; }
 .customer-list { margin-top: 10px; max-height: 60vh; }
 .customer-item {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -863,6 +871,14 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 .receipt-slip .receipt .small { text-align: center; font-size: 10px; margin-top: 6px; color: #000; }
 .receipt-slip .receipt .stamp { text-align: center; font-weight: 700; border: 1px solid #000; padding: 3px; margin: 6px 0; }
 
+
+/* ---------------------------------------------------- جدول جوه الكارت --- */
+.card-table { padding: 0; overflow: hidden; }
+.table-scroll { overflow-x: auto; overscroll-behavior-x: contain; border-radius: inherit; }
+.table-scroll .table { min-width: 760px; }
+.card-table .table th:first-child, .card-table .table td:first-child { padding-inline-start: 16px; }
+.card-table .table th:last-child, .card-table .table td:last-child { padding-inline-end: 16px; }
+
 /* ----------------------------------------------------------------- print --- */
 .print-area { display: none; }
 
@@ -987,6 +1003,13 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 
 @media (max-width: 1000px) {
   main { padding: 12px 12px 190px; }
+  /* على الموبايل شاشة البيع نفسها بتسكرول — البانل السفلي ثابت فوقها */
+  .view[data-view="sale"].is-active { overflow-y: auto; }
+  .view[data-view="sale"] .sale-left { min-height: auto; }
+  /* الشاشات اللي فيها عمود جانبي بتتحول لعمود واحد */
+  .returns-grid, .credit-grid, .shift-grid { grid-template-columns: minmax(0, 1fr); }
+  .credit-list-card { position: static; }
+  .report-cols { grid-template-columns: 1fr; }
   .sale-grid { display: block; min-height: auto; }
   .sale-left { gap: 10px; min-height: calc(100dvh - var(--navh) - 250px); }
   .results { top: 84px; }
@@ -1058,9 +1081,10 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
     border-top: 1px solid var(--line);
     box-shadow: 0 -6px 20px rgba(16, 20, 15, .07);
   }
-  .tab { flex: 1 1 0; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 10.5px; border-bottom: 0; border-top: 2px solid transparent; }
-  .tab svg { display: block; width: 19px; height: 19px; }
-  .tab.is-active { border-top-color: var(--accent); }
+  .tab { flex: 1 1 0; flex-direction: column; gap: 3px; padding: 6px 2px; font-size: 10.5px; border-bottom: 0; border-top: 2px solid transparent; color: var(--muted); }
+  .tab svg { display: block; width: 19px; height: 19px; color: inherit; opacity: 1; }
+  .tab.is-active { border-top-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .tab.is-active svg { color: var(--accent); }
   main { padding-bottom: calc(var(--navh) + 200px); }
   .sale-right { bottom: var(--navh); }
 
@@ -1094,4 +1118,85 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
   .cart-row .disc-tag { display: none; }
   .cart-row { padding-block: 10px; row-gap: 6px; }
   .cart-row .c-disc-cell { width: 92px; }
+}
+
+/* ------------------------------------------------------- شاشة الفواتير --- */
+.inv-filters {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  padding: 4px; margin-block: 2px var(--s3);
+  background: var(--surface-2, var(--surface));
+  border: 1px solid var(--line); border-radius: 12px;
+  width: fit-content; max-width: 100%;
+}
+.filter-btn {
+  min-height: 38px; padding: 0 14px;
+  border: 1px solid transparent; border-radius: 9px;
+  background: transparent; color: var(--muted);
+  font: inherit; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background .14s, color .14s, border-color .14s;
+}
+.filter-btn:hover { color: var(--ink); background: var(--surface); }
+.filter-btn.is-active {
+  background: var(--surface); color: var(--accent);
+  border-color: var(--line); box-shadow: var(--shadow-sm);
+}
+.filter-btn:focus-visible { outline: none; box-shadow: var(--ring); }
+
+#invSummary { margin-bottom: var(--s3); }
+
+.chip.st-complete { border-color: var(--ok-line); color: var(--ok); background: var(--ok-soft); }
+.chip.st-partial  { border-color: var(--warn-line); color: var(--warn); background: var(--warn-soft); }
+.chip.st-returned { border-color: var(--danger-line); color: var(--danger); background: var(--danger-soft); }
+
+/* كروت الفواتير — بديل الجدول على الموبايل */
+.inv-cards { display: none; flex-direction: column; gap: 8px; }
+.inv-card {
+  display: flex; flex-direction: column; gap: 8px;
+  width: 100%; padding: 12px 14px;
+  background: var(--elevated); border: 1.5px solid var(--line-2); border-radius: 12px;
+  box-shadow: var(--shadow-sm); font: inherit; color: var(--ink);
+  text-align: start; cursor: pointer;
+}
+.inv-card:active { background: var(--accent-soft); }
+.inv-card:focus-visible { outline: none; box-shadow: var(--ring); }
+.inv-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.inv-card-num { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.inv-card-meta { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.inv-card-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.inv-card-total { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.inv-card-open { color: var(--accent); font-weight: 700; font-size: 13px; }
+
+#invTable tbody tr { cursor: pointer; }
+#invTable tbody tr:hover { background: var(--accent-soft); }
+#invTable tbody tr:focus-visible { outline: none; box-shadow: var(--ring); background: var(--accent-soft); }
+.inv-num { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inv-time { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.inv-open { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.inv-empty { text-align: center; color: var(--muted); padding: 26px 8px; }
+
+.inv-pager {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  margin-top: var(--s3);
+}
+.inv-pager .btn { min-height: 40px; }
+.inv-pager .btn[disabled] { opacity: .45; cursor: not-allowed; }
+
+@media (max-width: 900px) {
+  /* العنوان سطر لوحده والفترة سطر تحته — مفيش تداخل */
+  .page-head { display: block; }
+  .page-head h2 { display: block; font-size: 20px; line-height: 1.45; margin: 0 0 10px; }
+  .page-head p { display: block; font-size: 12.5px; line-height: 1.7; margin: 0 0 14px; }
+  .page-head-actions { width: 100%; margin-top: 0; }
+  .page-head-actions .inline-field {
+    width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 5px;
+  }
+  .page-head-actions .inline-field > span { font-size: 12px; color: var(--muted); }
+  .page-head-actions .inline-field .input { width: 100%; }
+
+  .inv-filters { width: 100%; }
+  .filter-btn { flex: 1 1 auto; padding: 0 8px; font-size: 12.5px; min-height: 40px; }
+  /* على الموبايل: كروت بدل جدول، مفيش سكرول أفقي */
+  .inv-table-card { display: none; }
+  .inv-cards { display: flex; }
+  .inv-pager { justify-content: space-between; }
 }

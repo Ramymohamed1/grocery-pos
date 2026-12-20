@@ -9,7 +9,17 @@ export function openDb(file) {
   fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec(fs.readFileSync(path.join(here, 'schema.sql'), 'utf8'));
+  migrate(db);
   return db;
+}
+
+/** إضافات على قواعد موجودة بالفعل — كل واحدة بتتخطى لو العمود موجود. */
+function migrate(db) {
+  const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+  if (!cols('returns').includes('sale_id')) {
+    db.exec('ALTER TABLE returns ADD COLUMN sale_id INTEGER REFERENCES sales (id)');
+    db.exec('CREATE INDEX IF NOT EXISTS returns_sale_idx ON returns (sale_id)');
+  }
 }
 
 /** Run fn inside one write transaction; roll everything back on error. */

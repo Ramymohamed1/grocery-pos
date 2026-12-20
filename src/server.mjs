@@ -374,13 +374,20 @@ function createReturn(body) {
   const shiftId = resolveShiftId(body);
   const createdAt = nowIso();
 
+  // مرتجع على فاتورة معيّنة (اختياري) — بيخلّي حالة الفاتورة تتحدّث بدقة
+  let saleId = null;
+  if (body.sale_id != null && body.sale_id !== '') {
+    saleId = needInt(body.sale_id, 'sale_id', { min: 1 });
+    if (!get(db, 'SELECT id FROM sales WHERE id = ?', saleId)) throw bad('unknown_sale', 'الفاتورة غير موجودة.');
+  }
+
   return tx(db, () => {
     const reasons = new Set();
     for (const raw of lines) if (raw.reason) reasons.add(String(raw.reason).trim());
     const summary = headerReason || [...reasons].join(' / ') || 'مرتجع';
 
-    const info = run(db, `INSERT INTO returns (shift_id, created_at, reason, refund_method, customer_id, cashier_name)
-                          VALUES (?, ?, ?, ?, ?, ?)`, shiftId, createdAt, summary.slice(0, 200), method, customerId, actorName(body));
+    const info = run(db, `INSERT INTO returns (shift_id, sale_id, created_at, reason, refund_method, customer_id, cashier_name)
+                          VALUES (?, ?, ?, ?, ?, ?, ?)`, shiftId, saleId, createdAt, summary.slice(0, 200), method, customerId, actorName(body));
     const returnId = Number(info.lastInsertRowid);
 
     const insertLine = db.prepare(`
@@ -709,6 +716,88 @@ route('GET', '/api/sales/:id', ({ params }) => {
   const s = saleReceipt(needInt(params.id, 'id', { min: 1 }));
   if (!s) throw new ApiError(404, 'not_found', 'الفاتورة غير موجودة.');
   return { sale: s };
+});
+
+// --- invoices (شاشة الفواتير) ----------------------------------------------
+/** نطاق الفواتير بالتاريخ المحلي (القاهرة) */
+function invoiceRange(kind) {
+  const today = todayCairo();
+  const shiftDay = (day, n) => {
+    const [y, m, d] = day.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+  };
+  if (kind === 'yesterday') {
+    const d = shiftDay(today, -1);
+    const r = cairoDayRange(d);
+    return { kind, label: 'أمس', from: d, to: d, start: r.start, end: r.end };
+  }
+  if (kind === '7d') {
+    const from = shiftDay(today, -6);
+    return { kind, label: 'آخر ٧ أيام', from, to: today, start: cairoDayRange(from).start, end: cairoDayRange(today).end };
+  }
+  if (kind === 'month') {
+    const from = `${today.slice(0, 8)}01`;
+    return { kind, label: 'هذا الشهر', from, to: today, start: cairoDayRange(from).start, end: cairoDayRange(today).end };
+  }
+  const r = cairoDayRange(today);
+  return { kind: 'today', label: 'اليوم', from: today, to: today, start: r.start, end: r.end };
+}
+
+function invoiceStatus(totalPiasters, returnedPiasters) {
+  if (!returnedPiasters) return 'complete';
+  return returnedPiasters >= totalPiasters ? 'returned' : 'partial';
+}
+
+route('GET', '/api/invoices', ({ query }) => {
+  const range = invoiceRange(query.get('range') || 'today');
+  const q = (query.get('q') || '').trim();
+  const page = Math.max(1, Number(query.get('page') || 1) || 1);
+  const perPage = Math.min(100, Math.max(5, Number(query.get('per_page') || 20) || 20));
+
+  const filters = ['s.created_at >= ?', 's.created_at < ?'];
+  const params = [range.start, range.end];
+  if (q) {
+    if (/^\d+$/.test(q)) { filters.push('s.id = ?'); params.push(Number(q)); }
+    else { filters.push('CAST(s.id AS TEXT) LIKE ?'); params.push(`%${q}%`); }
+  }
+  const where = filters.join(' AND ');
+
+  const agg = get(db, `SELECT COUNT(*) AS n, COALESCE(SUM(s.total_piasters),0) AS total
+                        FROM sales s WHERE ${where}`, ...params);
+  const rows = all(db, `
+    SELECT s.id, s.created_at, s.payment_method, s.total_piasters, s.cashier_name,
+           c.name_ar AS customer_name,
+           (SELECT COUNT(*) FROM sale_lines WHERE sale_id = s.id) AS item_count,
+           (SELECT COALESCE(SUM(total_piasters),0) FROM returns WHERE sale_id = s.id) AS returned_piasters
+      FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
+     WHERE ${where}
+     ORDER BY s.id DESC
+     LIMIT ? OFFSET ?`, ...params, perPage, (page - 1) * perPage);
+
+  const pages = Math.max(1, Math.ceil(agg.n / perPage));
+  return {
+    range: range.kind, label: range.label, from: range.from, to: range.to,
+    page, per_page: perPage, pages, total_count: agg.n, total_piasters: agg.total,
+    invoices: rows.map((r) => ({
+      ...r,
+      created_at_local: fmtCairo(r.created_at),
+      status: invoiceStatus(r.total_piasters, r.returned_piasters),
+    })),
+  };
+});
+
+route('GET', '/api/invoices/:id', ({ params }) => {
+  const id = needInt(params.id, 'id', { min: 1 });
+  const sale = saleReceipt(id);
+  if (!sale) throw new ApiError(404, 'not_found', 'الفاتورة غير موجودة.');
+  const ret = get(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total_piasters),0) AS total
+                         FROM returns WHERE sale_id = ?`, id);
+  return {
+    sale,
+    returned_piasters: ret.total,
+    returned_count: ret.n,
+    status: invoiceStatus(sale.total_piasters, ret.total),
+  };
 });
 
 // --- returns ---------------------------------------------------------------

@@ -6,13 +6,36 @@ import {
   toast, openModal, fmtTime, debounce, normalizeDigits,
 } from './util.js';
 import { api, cache, OfflineError } from './api.js';
-import { state } from './app.js';
+import { state, setView } from './app.js';
 
 const draft = [];
 let selected = null;
+let draftSaleId = null; // الفاتورة اللي المرتجع بيتم عليها (لو اتعمل من شاشة الفواتير)
 
 function maxReturnable(productId) {
   return api(`/api/products/${productId}/returnable`).catch(() => null);
+}
+
+/** يبدأ مرتجع على فاتورة معيّنة: يحمّل سطورها في السلة وينقل لشاشة المرتجع */
+export function startReturnFromSale(sale) {
+  if (!sale || !sale.lines?.length) { toast('الفاتورة ملهاش أصناف', 'warn'); return; }
+  draftSaleId = sale.id;
+  draft.length = 0;
+  for (const line of sale.lines) {
+    const product = state.products.find((p) => p.id === line.product_id) || {
+      id: line.product_id, name_ar: line.name_ar, unit: line.unit,
+      sale_price_piasters: line.unit_price_piasters,
+    };
+    draft.push({
+      product,
+      qty_milli: line.qty_milli,
+      reason: `مرتجع فاتورة #${sale.id}`,
+      total_piasters: Math.round(line.unit_price_piasters * line.qty_milli / 1000),
+    });
+  }
+  setView('returns');
+  renderDraft();
+  toast(`سطور فاتورة #${sale.id} جاهزة في المرتجع — راجع الكميات وكمّل`, 'ok', 3800);
 }
 
 export function initReturns() {
@@ -175,6 +198,7 @@ async function submitReturn() {
       body: {
         refund_method: method,
         customer_id: customerId,
+        sale_id: draftSaleId || undefined,
         lines: draft.map((d) => ({
           product_id: d.product.id,
           qty_milli: d.qty_milli,
@@ -184,6 +208,7 @@ async function submitReturn() {
     });
     const total = res.return.total_piasters;
     draft.length = 0;
+    draftSaleId = null;
     renderDraft();
     toast(`تم تسجيل المرتجع — ${egp(total)} رجعت للمخزون`, 'ok', 3600);
     await refreshTodayReturns();
