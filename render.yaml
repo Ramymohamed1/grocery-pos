@@ -1,0 +1,31 @@
+# Render Blueprint — نشر بضغطة واحدة
+#
+# ملاحظة مهمة: القرص المستمر (disk) متاح على الخطة المدفوعة فقط (Starter وأعلى).
+# الخطة المجانية بتفقد الملفات مع كل نشر/إعادة تشغيل، يعني الأصناف والآجل هيضيعوا.
+#
+# طريقة الاستخدام: ارفع المشروع على GitHub، وبعدين في Render اختار
+# New → Blueprint وحدد الريبو. Render هيقرأ الملف ده ويعمل الخدمة لوحده.
+#
+# كلمة السر (POS_AUTH) مش بتتكتب هنا. Render هيطلبها منك في الشاشة،
+# وبتتحفظ في إعدادات الخدمة بس — مش في الريبو.
+
+services:
+  - type: web
+    name: grocery-pos
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: POS_DB
+        value: /var/data/pos.db
+      - key: TZ
+        value: Africa/Cairo
+      - key: POS_AUTH
+        sync: false          # هيتسأل عليه في Render، متحفظوش في الريبو
+    disk:
+      name: pos-data
+      mountPath: /var/data
+      sizeGB: 1

@@ -1,0 +1,19 @@
+{
+  "name": "egyptian-grocery-pos",
+  "version": "1.0.0",
+  "description": "نظام كاشير بقالة مصري — بيع، مرتجعات، آجل، وردية، تقرير (بدون أي مكتبات خارجية)",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --no-warnings src/server.mjs",
+    "seed": "node --no-warnings src/seed-cli.mjs --force",
+    "verify": "node --no-warnings test/verify.mjs",
+    "shots": "node tools/shots.mjs && node tools/shots2.mjs"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^23.11.1"
+  }
+}
