@@ -179,7 +179,11 @@ kbd {
 /* ------------------------------------------------------------------- shell */
 .app { height: 100dvh; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 html, body { height: 100%; }
-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+main { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+/* كل قسم هو حاوية السكرول بتاعته — الهيدر والبار السفلي براه تماماً */
+.view.is-active { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.view[data-view="sale"].is-active { display: flex; flex-direction: column; overflow: hidden; }
+.view[data-view="sale"] .sale-grid { min-height: 0; }
 
 .topbar {
   position: relative; z-index: 50; flex: 0 0 auto;
@@ -548,7 +552,7 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 /* لوحة الدفع */
 .sale-right {
   display: flex; flex-direction: column; gap: 0;
-  position: sticky; top: calc(var(--navh) + var(--s4)); align-self: stretch;
+  position: sticky; top: 0; align-self: stretch;
   background: var(--surface);
   border: 1px solid var(--line-2);
   border-radius: var(--radius);
@@ -701,7 +705,7 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 
 /* ---------------------------------------------------------------- credit --- */
 .credit-grid { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 16px; align-items: start; }
-.credit-list-card { position: sticky; top: 84px; }
+.credit-list-card { position: sticky; top: 0; }
 .customer-list { margin-top: 10px; max-height: 60vh; }
 .customer-item {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -997,6 +1001,13 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 
 @media (max-width: 1000px) {
   main { padding: 12px 12px 190px; }
+  /* على الموبايل شاشة البيع نفسها بتسكرول — البانل السفلي ثابت فوقها */
+  .view[data-view="sale"].is-active { overflow-y: auto; }
+  .view[data-view="sale"] .sale-left { min-height: auto; }
+  /* الشاشات اللي فيها عمود جانبي بتتحول لعمود واحد */
+  .returns-grid, .credit-grid, .shift-grid { grid-template-columns: minmax(0, 1fr); }
+  .credit-list-card { position: static; }
+  .report-cols { grid-template-columns: 1fr; }
   .sale-grid { display: block; min-height: auto; }
   .sale-left { gap: 10px; min-height: calc(100dvh - var(--navh) - 250px); }
   .results { top: 84px; }
