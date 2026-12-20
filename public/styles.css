@@ -177,10 +177,12 @@ kbd {
 .num, .money { font-variant-numeric: tabular-nums; direction: ltr; }
 
 /* ------------------------------------------------------------------- shell */
-.app { min-height: 100dvh; display: flex; flex-direction: column; }
+.app { height: 100dvh; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+html, body { height: 100%; }
+main { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
 .topbar {
-  position: sticky; top: 0; z-index: 50;
+  position: relative; z-index: 50; flex: 0 0 auto;
   display: flex; align-items: stretch; gap: var(--s5);
   height: 64px;
   padding: 0 var(--s5);
@@ -863,6 +865,14 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 .receipt-slip .receipt .small { text-align: center; font-size: 10px; margin-top: 6px; color: #000; }
 .receipt-slip .receipt .stamp { text-align: center; font-weight: 700; border: 1px solid #000; padding: 3px; margin: 6px 0; }
 
+
+/* ---------------------------------------------------- جدول جوه الكارت --- */
+.card-table { padding: 0; overflow: hidden; }
+.table-scroll { overflow-x: auto; overscroll-behavior-x: contain; border-radius: inherit; }
+.table-scroll .table { min-width: 760px; }
+.card-table .table th:first-child, .card-table .table td:first-child { padding-inline-start: 16px; }
+.card-table .table th:last-child, .card-table .table td:last-child { padding-inline-end: 16px; }
+
 /* ----------------------------------------------------------------- print --- */
 .print-area { display: none; }
 
@@ -1058,9 +1068,10 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
     border-top: 1px solid var(--line);
     box-shadow: 0 -6px 20px rgba(16, 20, 15, .07);
   }
-  .tab { flex: 1 1 0; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 10.5px; border-bottom: 0; border-top: 2px solid transparent; }
-  .tab svg { display: block; width: 19px; height: 19px; }
-  .tab.is-active { border-top-color: var(--accent); }
+  .tab { flex: 1 1 0; flex-direction: column; gap: 3px; padding: 6px 2px; font-size: 10.5px; border-bottom: 0; border-top: 2px solid transparent; color: var(--muted); }
+  .tab svg { display: block; width: 19px; height: 19px; color: inherit; opacity: 1; }
+  .tab.is-active { border-top-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .tab.is-active svg { color: var(--accent); }
   main { padding-bottom: calc(var(--navh) + 200px); }
   .sale-right { bottom: var(--navh); }
 
