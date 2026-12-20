@@ -22,6 +22,14 @@ PRAGMA busy_timeout = 5000;
 PRAGMA recursive_triggers = OFF;
 
 -- ---------------------------------------------------------------------------
+-- Meta: هوية القاعدة وعدّاد الإقلاع وآخر كتابة
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
 -- Settings (shop name, cashier on duty…)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS settings (
@@ -360,3 +368,22 @@ CREATE TRIGGER IF NOT EXISTS product_stock_non_negative
 BEFORE UPDATE OF stock_milli ON products
 WHEN NEW.stock_milli < 0
 BEGIN SELECT RAISE(ABORT, 'negative_stock'); END;
+
+-- ---------------------------------------------------------------------------
+-- meta: آخر كتابة (لازم بعد ما كل الجداول تتعمل)
+-- ---------------------------------------------------------------------------
+CREATE TRIGGER IF NOT EXISTS meta_touch_sales
+AFTER INSERT ON sales
+BEGIN UPDATE meta SET value = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key = 'last_write_at'; END;
+
+CREATE TRIGGER IF NOT EXISTS meta_touch_returns
+AFTER INSERT ON returns
+BEGIN UPDATE meta SET value = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key = 'last_write_at'; END;
+
+CREATE TRIGGER IF NOT EXISTS meta_touch_products_ins
+AFTER INSERT ON products
+BEGIN UPDATE meta SET value = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key = 'last_write_at'; END;
+
+CREATE TRIGGER IF NOT EXISTS meta_touch_products_upd
+AFTER UPDATE ON products
+BEGIN UPDATE meta SET value = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key = 'last_write_at'; END;

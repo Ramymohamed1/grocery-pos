@@ -28,6 +28,9 @@ services:
         value: Africa/Cairo
       - key: POS_AUTH
         sync: false          # هيتسأل عليه في Render، متحفظوش في الريبو
+      # POS_DATA_DIR: /var/data   # مسار القرص الدائم اللي بيتقارن بيه POS_DB في اللوج
+      # SEED_ON_EMPTY            # مش متظبط بقصد. الاسم الوحيد المعتمد للزرع، ومرفوض في الإنتاج.
+      # POS_ALLOW_EPHEMERAL      # مش متظبط. لو =1 بيسمح بتشغيل على مساحة مؤقتة (تطوير بس).
     disk:
       name: pos-data
       mountPath: /var/data

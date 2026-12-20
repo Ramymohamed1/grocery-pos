@@ -8,7 +8,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { openDb, tx, all, get, run, nextProductId, reserveDeletedProductId, ensureNameSearch } from './db.mjs';
+import { openDb, tx, all, get, run, nextProductId, reserveDeletedProductId, ensureNameSearch,
+         registerBoot, metaState, SCHEMA_VERSION } from './db.mjs';
 import { nowIso, cairoDayRange, todayCairo, fmtCairo, TZ } from './time.mjs';
 import { seedIfEmpty } from './seed.mjs';
 import { normalize_ar, searchTokens, NORMALIZER_VERSION } from './normalize.mjs';
@@ -21,49 +22,104 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const AUTH = process.env.POS_AUTH || ''; // "user:pass" to require Basic auth
 
-// --- فحص مكان الداتا: لازم تبان في اللوج لو مش على القرص الدائم -------------
+// --- الإقلاع: فحص المسار والماونت، منع الزرع الصامت، وتسجيل الـmeta ---------
 const DATA_DIR = process.env.POS_DATA_DIR || '/var/data';
 const IS_PROD = process.env.NODE_ENV === 'production';
-const DB_ABS = path.resolve(DB_FILE);
+const ALLOW_EPHEMERAL = process.env.POS_ALLOW_EPHEMERAL === '1';
+const DB_ENV = (process.env.POS_DB || '').trim();
+const DB_ABS = path.resolve(DB_ENV || path.join(ROOT, 'data', 'pos.db'));
 
-function storageReport() {
-  const onDisk = DB_ABS === DATA_DIR || DB_ABS.startsWith(DATA_DIR + path.sep);
-  const dirExists = fs.existsSync(path.dirname(DB_ABS));
-  const problems = [];
-  if (!onDisk) problems.push(`الداتا مش على القرص الدائم (${DATA_DIR}) — أي إعادة تشغيل أو نشر هتمسح الفواتير`);
-  if (!dirExists) problems.push(`الفولدر ${path.dirname(DB_ABS)} مش موجود — هيتعمل جديد، ومحتواه مش مضمون`);
-  return { onDisk, dirExists, problems };
+/** خروج واضح بكود خطأ معروف — مفيش تشغيل نص-نص */
+function fatal(code, lines, exitCode = 78) {
+  console.error(`\n❌ ${code}`);
+  for (const l of lines) console.error(`   ${l}`);
+  console.error(JSON.stringify({ error: code }));
+  process.exit(exitCode);
 }
 
-const storage = storageReport();
-console.log(`      قاعدة البيانات: ${DB_ABS}`);
-console.log(`      القرص الدائم:   ${DATA_DIR} — ${storage.onDisk ? 'المسار جوّاه ✅' : 'المسار برّه ⚠️'}`);
-for (const p of storage.problems) console.warn(`      ⚠️  ${p}`);
+function mountInfo() {
+  const dir = path.dirname(DB_ABS);
+  const dirExists = fs.existsSync(dir);
+  const probe = dirExists ? dir : path.dirname(dir);
+  let dev = null;
+  let rootDev = null;
+  try { dev = fs.statSync(probe).dev; } catch { /* المسار مش موجود */ }
+  try { rootDev = fs.statSync('/').dev; } catch { /* مش متوقع */ }
+  return {
+    dir,
+    dir_exists: dirExists,
+    device: dev,
+    root_device: rootDev,
+    same_device_as_root: dev != null && rootDev != null && dev === rootDev,
+    inside_data_dir: DB_ABS === DATA_DIR || DB_ABS.startsWith(DATA_DIR + path.sep),
+  };
+}
 
-// --- الزرع: مش تلقائي. لازم SEED_ON_EMPTY=1، وفي الإنتاج بنفشل بصوت عالي -----
+const mount = mountInfo();
+
+if (!DB_ENV && !ALLOW_EPHEMERAL) {
+  fatal('db_path_missing', [
+    'POS_DB مش متظبط — مفيش مسار داتابيز صريح.',
+    'ظبط POS_DB على ملف جوّه القرص الدائم (مثلاً /var/data/pos.db).',
+    'لو ده تشغيل محلي مؤقت: POS_ALLOW_EPHEMERAL=1.',
+  ]);
+}
+if (mount.same_device_as_root && !ALLOW_EPHEMERAL) {
+  fatal('db_path_not_persistent', [
+    `فولدر الداتابيز (${mount.dir}) على نفس جهاز الجذر (st_dev=${mount.device}) — يعني مساحة مؤقتة بتتمسح.`,
+    `المسار المطلوب يكون جوّه القرص الدائم: ${DATA_DIR}`,
+    'لو ده تشغيل محلي مؤقت: POS_ALLOW_EPHEMERAL=1.',
+  ]);
+}
+
+console.log(`      قاعدة البيانات: ${DB_ABS}`);
+console.log(`      القرص الدائم:   ${DATA_DIR} — ${mount.inside_data_dir ? 'المسار جوّاه ✅' : 'المسار برّه ⚠️'}`);
+if (mount.same_device_as_root) {
+  console.warn('      ⚠️  الداتا على نفس جهاز الجذر — أي إعادة تشغيل أو نشر هتمسح الفواتير (مسموح بـPOS_ALLOW_EPHEMERAL=1)');
+}
+if (!mount.dir_exists) {
+  console.warn(`      ⚠️  الفولدر ${mount.dir} مش موجود — هيتعمل جديد، ومحتواه مش مضمون`);
+}
+
 const db = openDb(DB_FILE);
 const isEmpty = get(db, 'SELECT COUNT(*) AS n FROM products').n === 0;
-const seedAllowed = process.env.SEED_ON_EMPTY === '1';
+const seedAllowed = process.env.SEED_ON_EMPTY === '1';   // الاسم الوحيد المعتمد
 let seedResult = { seeded: false, products: 0 };
+
 if (isEmpty) {
-  if (seedAllowed && !IS_PROD) {
+  if (seedAllowed && IS_PROD) {
+    fatal('db_empty_seed_not_allowed', [
+      'SEED_ON_EMPTY=1 مرفوض في الإنتاج — القاعدة فاضية ومش هنزرع داتا تجريبية.',
+      `المسار: ${DB_ABS}`,
+    ]);
+  }
+  if (seedAllowed) {
     seedResult = seedIfEmpty(db);
     console.log(`      تم تجهيز محل تجريبي: ${seedResult.products ?? ''} صنف (SEED_ON_EMPTY=1)`);
-  } else if (seedAllowed && IS_PROD) {
-    console.error('\n❌ SEED_ON_EMPTY=1 مرفوض في الإنتاج — القاعدة فاضية ومش هنزرع فيها داتا تجريبية.');
-    console.error('   راجع مكان POS_DB والقرص الدائم. السيرفر مش هيشتغل.');
-    process.exit(1);
   } else if (IS_PROD) {
-    console.error('\n❌ قاعدة البيانات فاضية في الإنتاج — مفيش منتجات خالص.');
-    console.error(`   المسار: ${DB_ABS} | القرص الدائم: ${DATA_DIR}`);
-    console.error('   الزرع التلقائي متوقف بقصد. لو ده فعلاً أول تشغيل، شغّل الزرع يدويًا أو ظبط القرص.');
-    process.exit(1);
+    fatal('db_empty_seed_not_allowed', [
+      'قاعدة البيانات فاضية في الإنتاج — مفيش منتجات خالص.',
+      `المسار: ${DB_ABS} | القرص الدائم: ${DATA_DIR}`,
+      'الزرع التلقائي متوقف بقصد. راجع القرص أو ارفع نسخة داتا حقيقية.',
+    ]);
   } else {
     console.warn('      ⚠️  القاعدة فاضية ومفيش SEED_ON_EMPTY=1 — الشغل هيبدأ من غير بيانات تجريبية.');
   }
 }
 // الزرع بيحصل بعد الميجريشن — نتأكد إن name_search مبني على النسخة الحالية
 ensureNameSearch(db);
+
+// تسجيل الإقلاع + طبع عدد الصفوف
+const boot = registerBoot(db);
+const counts = {
+  products: get(db, 'SELECT COUNT(*) AS n FROM products').n,
+  customers: get(db, 'SELECT COUNT(*) AS n FROM customers').n,
+  sales: get(db, 'SELECT COUNT(*) AS n FROM sales').n,
+  returns: get(db, 'SELECT COUNT(*) AS n FROM returns').n,
+};
+const STARTED_AT = Date.now();
+console.log(`      صفوف: ${counts.products} صنف · ${counts.customers} عميل · ${counts.sales} فاتورة · ${counts.returns} مرتجع`);
+console.log(`      db_id: ${boot.db_id} · إقلاع #${boot.boot_count} · أول تشغيل: ${boot.first_boot_at}`);
 
 // ---------------------------------------------------------------------------
 // errors + tiny helpers
@@ -587,6 +643,60 @@ function route(method, pattern, handler) {
 
 // --- meta ------------------------------------------------------------------
 route('GET', '/api/health', () => ({ ok: true, now: nowIso(), today: todayCairo() }));
+
+// --- حالة النظام (ورا auth) -------------------------------------------------
+route('GET', '/api/admin/health', () => {
+  let size = null;
+  let mtime = null;
+  let walSize = null;
+  try {
+    const st = fs.statSync(DB_ABS);
+    size = st.size;
+    mtime = st.mtime.toISOString();
+    walSize = fs.statSync(`${DB_ABS}-wal`).size;
+  } catch { /* الملف لسه ما اتعملش، أو مفيش WAL */ }
+  const journal = get(db, 'PRAGMA journal_mode').journal_mode;
+  const meta = metaState(db);
+  const count = (t) => get(db, `SELECT COUNT(*) AS n FROM ${t}`).n;
+  return {
+    ok: true,
+    now: nowIso(),
+    uptime_seconds: Math.round((Date.now() - STARTED_AT) / 1000),
+    db: {
+      path: DB_ABS,
+      size_bytes: size,
+      wal_size_bytes: walSize,
+      mtime,
+      journal_mode: journal,
+      schema_version: meta.schema_version ?? SCHEMA_VERSION,
+      db_id: meta.db_id,
+      first_boot_at: meta.first_boot_at,
+      boot_count: meta.boot_count,
+      last_write_at: meta.last_write_at,
+      tables: {
+        products: count('products'),
+        product_tiers: count('product_tiers'),
+        customers: count('customers'),
+        sales: count('sales'),
+        sale_lines: count('sale_lines'),
+        returns: count('returns'),
+        shifts: count('shifts'),
+        product_tombstones: count('product_tombstones'),
+      },
+    },
+    mount: {
+      data_dir: DATA_DIR,
+      db_dir: mount.dir,
+      inside_data_dir: mount.inside_data_dir,
+      same_device_as_root: mount.same_device_as_root,
+      dir_exists: mount.dir_exists,
+      device: mount.device,
+      root_device: mount.root_device,
+    },
+    env: { production: IS_PROD, allow_ephemeral: ALLOW_EPHEMERAL, seed_on_empty: seedAllowed },
+  };
+});
+
 
 route('GET', '/api/state', () => {
   const sh = openShift();
@@ -1244,6 +1354,7 @@ const server = http.createServer(async (req, res) => {
     return serveStatic(req, res, pathname);
   }
   if (pathname === '/api/health') {
+    // عام بقصد: بيفحص إن السيرفر عايش، ومش بيكشف أي داتا
     return sendJson(res, 200, { ok: true, now: nowIso(), today: todayCairo() });
   }
   if (!checkAuth(req, res)) return;

@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 import { normalize_ar, NORMALIZER_VERSION } from './normalize.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -79,6 +80,39 @@ function migrate(db) {
 
   purgeTombstones(db);
   ensureNameSearch(db);
+  initMeta(db);
+}
+
+export const SCHEMA_VERSION = 2;
+
+/** meta: هوية القاعدة، أول إقلاع، عدد الإقلاعات، آخر كتابة، نسخة المخطط */
+export function initMeta(db) {
+  const now = new Date().toISOString();
+  const setIfMissing = (k, v) => db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?,?)').run(k, v);
+  setIfMissing('db_id', randomUUID());
+  setIfMissing('first_boot_at', now);
+  setIfMissing('boot_count', '0');
+  setIfMissing('last_write_at', now);
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)').run('schema_version', String(SCHEMA_VERSION));
+}
+
+/** بينادى مرة عند الإقلاع: بيزوّد العدّاد ويرجّع الحالة */
+export function registerBoot(db) {
+  initMeta(db);
+  db.prepare("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'boot_count'").run();
+  return metaState(db);
+}
+
+export function metaState(db) {
+  const rows = db.prepare('SELECT key, value FROM meta').all();
+  const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  return {
+    db_id: m.db_id || null,
+    first_boot_at: m.first_boot_at || null,
+    boot_count: Number(m.boot_count || 0),
+    last_write_at: m.last_write_at || null,
+    schema_version: Number(m.schema_version || 0),
+  };
 }
 
 /** يحذف آثار الحذف الأقدم من ٦٠ يوم — بعد كده العميل بيعمل refresh كامل */

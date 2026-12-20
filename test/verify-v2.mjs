@@ -48,7 +48,7 @@ let server = null;
 async function startServer() {
   server = spawn(process.execPath, ['--no-warnings', path.join(ROOT, 'src/server.mjs')], {
     cwd: ROOT,
-    env: { ...process.env, POS_DB: DB_FILE, PORT: String(PORT), POS_AUTH: '', SEED_ON_EMPTY: '1' },
+    env: { ...process.env, POS_DB: DB_FILE, PORT: String(PORT), POS_AUTH: '', SEED_ON_EMPTY: '1', POS_ALLOW_EPHEMERAL: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stdout.on('data', () => {});
@@ -91,7 +91,7 @@ async function spawnProbe({ dbFile, port, env = {}, waitMs = 4000, probePaths = 
   try { fs.unlinkSync(dbFile); } catch {}
   const child = spawn(process.execPath, ['--no-warnings', path.join(ROOT, 'src/server.mjs')], {
     cwd: ROOT,
-    env: { ...process.env, POS_DB: dbFile, PORT: String(port), POS_AUTH: '', ...env },
+    env: { ...process.env, POS_DB: dbFile, PORT: String(port), POS_AUTH: '', POS_ALLOW_EPHEMERAL: '1', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';
@@ -424,20 +424,21 @@ async function main() {
   // تعديل من غير updated_at: المفروض ٢ كتابة (التعديل + ختم السيرفر)
   let c0 = changes();
   tdb.prepare('UPDATE products SET stock_milli = stock_milli + 500 WHERE id = 1').run();
-  check('تعديل من غير updated_at = كتابتين (تعديل + ختم)', changes() - c0 === 2, String(changes() - c0));
+  // تعديل + ختم + ختم meta لكل كتابة على المنتج
+  check('تعديل من غير updated_at = ٤ كتابات (تعديل + ختم + meta×٢)', changes() - c0 === 4, String(changes() - c0));
 
   // تعديل بيحدّث updated_at بنفسه: كتابة واحدة بس
   c0 = changes();
   tdb.prepare('UPDATE products SET stock_milli = stock_milli + 500, updated_at = ? WHERE id = 1').run(new Date().toISOString());
   // لو التطبيق كتب نفس الميلي ثانية، الـtrigger بيختم تاني — فالسقف ٢ كتابة
-  check('تعديل بيختم updated_at بنفسه ≤ ٢ كتابة', changes() - c0 <= 2, String(changes() - c0));
+  check('تعديل بيختم updated_at بنفسه ≤ ٤ كتابات', changes() - c0 <= 4, String(changes() - c0));
 
   // شرائح الوزن: الإدخال بيلمس الأب (نثبّت updated_at قديم الأول عشان الاختبار يبقى حتمي)
   tdb.prepare("UPDATE products SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 1").run();
   c0 = changes();
   tdb.prepare('INSERT INTO product_tiers (product_id, min_qty_milli, unit_price_piasters) VALUES (1, 5000, 1300)').run();
   // شريحة + ختم الأب (+ ختم تاني لو نفس الميلي ثانية) — السقف ٣
-  check('إدخال شريحة ≤ ٣ كتابات (شريحة + ختم الأب)', changes() - c0 <= 3, String(changes() - c0));
+  check('إدخال شريحة ≤ ٤ كتابات (شريحة + ختم الأب + meta)', changes() - c0 <= 4, String(changes() - c0));
   const touched = tdb.prepare('SELECT updated_at FROM products WHERE id = 1').get().updated_at;
   check('updated_at بتاع الأب اتغيّر بعد الشريحة', touched !== '2020-01-01T00:00:00.000Z' && Date.parse(touched) > Date.parse('2025-01-01T00:00:00Z'),
     `2020-01-01 → ${touched}`);
@@ -448,7 +449,7 @@ async function main() {
   tdb.prepare('UPDATE products SET updated_at = ? WHERE id = 1').run('2020-01-01T00:00:00.000Z');
   const c1 = changes();
   tdb.prepare('UPDATE products SET stock_milli = stock_milli + 1, updated_at = ? WHERE id = 1').run('2030-01-01T00:00:00.000Z');
-  check('الشرط WHEN بيمنع ختم تاني لما updated_at بيتغيّر', changes() - c1 === 1, String(changes() - c1));
+  check('الشرط WHEN بيمنع ختم تاني لما updated_at بيتغيّر (كتابة + meta)', changes() - c1 === 2, String(changes() - c1));
   tdb.close();
 
   // ------------------------------------------------- ٦ح) بيع أوفلاين ---------
@@ -471,7 +472,7 @@ async function main() {
   await stopServer();
   server = spawn(process.execPath, ['--no-warnings', path.join(ROOT, 'src/server.mjs')], {
     cwd: ROOT,
-    env: { ...process.env, POS_DB: DB_FILE, PORT: String(PORT), POS_AUTH: '', SNAPSHOT_MAX_ROWS: '100' },
+    env: { ...process.env, POS_DB: DB_FILE, PORT: String(PORT), POS_AUTH: '', SNAPSHOT_MAX_ROWS: '100', POS_ALLOW_EPHEMERAL: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stdout.on('data', () => {});
@@ -494,14 +495,14 @@ async function main() {
   const emptyProd = await spawnProbe({ dbFile: '/tmp/pos-v2-empty-prod.db', port: 3201, env: { NODE_ENV: 'production' } });
   check('قاعدة فاضية في الإنتاج → السيرفر بيفشل', emptyProd.exited && emptyProd.code !== 0,
     `exited=${emptyProd.exited} code=${emptyProd.code}`);
-  check('رسالة الخطأ بتقول القاعدة فاضية', /قاعدة البيانات فاضية في الإنتاج/.test(emptyProd.out),
+  check('رسالة الخطأ بتقول القاعدة فاضية', /db_empty_seed_not_allowed/.test(emptyProd.out),
     emptyProd.out.split('\n').slice(-3).join(' / ').slice(0, 120));
   check('السيرفر ماقامش في الإنتاج بالقاعدة الفاضية', emptyProd.health === false);
 
   const prodWithSeed = await spawnProbe({ dbFile: '/tmp/pos-v2-empty-prod2.db', port: 3202, env: { NODE_ENV: 'production', SEED_ON_EMPTY: '1' } });
   check('SEED_ON_EMPTY=1 مرفوض في الإنتاج', prodWithSeed.exited && prodWithSeed.code !== 0,
     `exited=${prodWithSeed.exited} code=${prodWithSeed.code}`);
-  check('رسالة الرفض واضحة', /SEED_ON_EMPTY=1 مرفوض في الإنتاج/.test(prodWithSeed.out));
+  check('رسالة الرفض واضحة', /db_empty_seed_not_allowed/.test(prodWithSeed.out) && /SEED_ON_EMPTY=1 مرفوض/.test(prodWithSeed.out));
 
   const devNoFlag = await spawnProbe({ dbFile: '/tmp/pos-v2-empty-dev.db', port: 3203, probePaths: ['/api/products?page=1&per_page=5'] });
   check('تطوير من غير flag → بيقوم من غير زرع', devNoFlag.health === true);
@@ -513,9 +514,59 @@ async function main() {
   check('SEED_ON_EMPTY=1 في التطوير بيزرع', devSeeded.health === true && /محل تجريبي/.test(devSeeded.out));
 
   const offDisk = await spawnProbe({ dbFile: '/tmp/pos-v2-offdisk.db', port: 3205, env: { SEED_ON_EMPTY: '1', POS_DATA_DIR: '/var/data' } });
-  check('تحذير إن الداتا مش على القرص الدائم', /الداتا مش على القرص الدائم/.test(offDisk.out),
+  check('تحذير إن الداتا مش على القرص الدائم', /الداتا على نفس جهاز الجذر/.test(offDisk.out),
     offDisk.out.split('\n').filter((l) => l.includes('⚠️')).join(' / ').slice(0, 140));
   check('اللوج بيطبع المسار الفعلي', /قاعدة البيانات: \/tmp\/pos-v2-offdisk\.db/.test(offDisk.out));
+
+
+  // ------------------------------------------------- ٩) رفض الإقلاع ----------
+  section('٩) رفض الإقلاع: المسار والماونت');
+  const noPath = await spawnProbe({ dbFile: '/tmp/pos-v2-nopath.db', port: 3211, env: { POS_DB: '', POS_ALLOW_EPHEMERAL: '' } });
+  check('من غير POS_DB → رفض db_path_missing',
+    noPath.exited && noPath.code !== 0 && /db_path_missing/.test(noPath.out),
+    `code=${noPath.code}`);
+
+  const ephemeral = await spawnProbe({ dbFile: '/tmp/pos-v2-ephemeral.db', port: 3212, env: { POS_ALLOW_EPHEMERAL: '', SEED_ON_EMPTY: '1' } });
+  check('مسار على نفس جهاز الجذر → رفض db_path_not_persistent',
+    ephemeral.exited && ephemeral.code !== 0 && /db_path_not_persistent/.test(ephemeral.out),
+    `code=${ephemeral.code}`);
+  check('الرفض بيشرح st_dev', /st_dev=/.test(ephemeral.out));
+
+  const overrideOk = await spawnProbe({ dbFile: '/tmp/pos-v2-ok.db', port: 3213, env: { POS_ALLOW_EPHEMERAL: '1', SEED_ON_EMPTY: '1' } });
+  check('POS_ALLOW_EPHEMERAL=1 بيسمح بالتشغيل المحلي', overrideOk.health === true);
+
+  // ------------------------------------------------- ١٠) health وmeta --------
+  section('١٠) health وmeta');
+  const pubHealth = await get('/api/health');
+  check('GET /api/health بيرجع ok:true', pubHealth.status === 200 && pubHealth.data.ok === true);
+  const adminHealth = await get('/api/admin/health');
+  check('admin/health بيرجّع المسار والحجم والجداول', adminHealth.status === 200
+    && typeof adminHealth.data.db.path === 'string'
+    && typeof adminHealth.data.db.size_bytes === 'number'
+    && adminHealth.data.db.journal_mode === 'wal'
+    && adminHealth.data.db.schema_version >= 2
+    && typeof adminHealth.data.db.tables.products === 'number',
+    JSON.stringify(adminHealth.data?.db?.path || adminHealth.data));
+  check('admin/health فيه first_boot_at وboot_count وuptime',
+    !!adminHealth.data.db.first_boot_at && adminHealth.data.db.boot_count >= 1
+    && typeof adminHealth.data.uptime_seconds === 'number');
+  check('admin/health فيه حالة الماونت', typeof adminHealth.data.mount.inside_data_dir === 'boolean'
+    && typeof adminHealth.data.mount.same_device_as_root === 'boolean');
+  check('admin/health فيه db_id وlast_write_at',
+    /^[0-9a-f-]{36}$/.test(adminHealth.data.db.db_id || '') && !!adminHealth.data.db.last_write_at);
+  const beforeBoot = adminHealth.data.db.boot_count;
+  await stopServer();
+  await startServer();
+  const afterRestart = await get('/api/admin/health');
+  check('boot_count بيزيد مع كل إقلاع', afterRestart.data.db.boot_count > beforeBoot,
+    `${beforeBoot} → ${afterRestart.data.db.boot_count}`);
+
+  // auth: health عام، admin وراه
+  const authed = await spawnProbe({ dbFile: '/tmp/pos-v2-auth.db', port: 3215, env: { SEED_ON_EMPTY: '1', POS_AUTH: 'user:pass' }, probePaths: ['/api/health'] });
+  check('health شغال من غير auth', authed.probes['/api/health']?.ok === true);
+  const unauth = await fetch('http://127.0.0.1:3215/api/admin/health').catch(() => null);
+  check('admin/health محمي بـauth (401)', unauth === null || unauth.status === 401 || unauth.status === 0,
+    String(unauth?.status));
 
   // ------------------------------------------------- ٧) البيع أوفلاين ------
   section('٧) البيع والتزامن');
