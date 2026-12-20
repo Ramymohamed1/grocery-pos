@@ -19,9 +19,9 @@ const ui = {
 };
 
 const STATUS = {
-  complete: { label: 'مكتملة', cls: 'is-ok' },
-  partial: { label: 'مرتجعة جزئياً', cls: 'is-warn' },
-  returned: { label: 'مرتجعة', cls: 'is-bad' },
+  complete: { label: 'مكتملة', cls: 'st-complete' },
+  partial: { label: 'مرتجعة جزئياً', cls: 'st-partial' },
+  returned: { label: 'مرتجعة', cls: 'st-returned' },
 };
 
 const METHOD = { cash: 'نقدي', wallet: 'محفظة', credit: 'آجل' };
@@ -47,10 +47,12 @@ export function initInvoices() {
     loadInvoices();
   }, 220));
 
-  $('#invBody').addEventListener('click', (e) => {
-    const row = e.target.closest('tr[data-id]');
-    if (row) openInvoice(Number(row.dataset.id));
-  });
+  const openFrom = (e) => {
+    const hit = e.target.closest('[data-id]');
+    if (hit) openInvoice(Number(hit.dataset.id));
+  };
+  $('#invBody').addEventListener('click', openFrom);
+  $('#invCards').addEventListener('click', openFrom);
 
   $('#invPager').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-page]');
@@ -110,9 +112,33 @@ function render(res) {
     <div class="kpi"><span>عدد الفواتير</span><strong>${res.total_count}</strong><small>${res.pages > 1 ? `صفحة ${res.page} من ${res.pages}` : 'كل الفواتير ظاهرة'}</small></div>`;
 
   const body = $('#invBody');
+  const cards = $('#invCards');
+  const emptyMsg = ui.q ? 'مفيش فاتورة بالرقم ده في الفترة دي' : 'مفيش فواتير في الفترة دي';
   if (!res.invoices.length) {
-    body.innerHTML = `<tr><td colspan="7" class="inv-empty">${ui.q ? 'مفيش فاتورة بالرقم ده في الفترة دي' : 'مفيش فواتير في الفترة دي'}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="7" class="inv-empty">${emptyMsg}</td></tr>`;
+    cards.innerHTML = `<p class="inv-empty">${emptyMsg}</p>`;
   } else {
+    cards.innerHTML = res.invoices.map((inv) => {
+      const st = STATUS[inv.status] || STATUS.complete;
+      return `
+      <button class="inv-card" data-id="${inv.id}" type="button">
+        <span class="inv-card-top">
+          <span class="inv-card-num">#${inv.id}</span>
+          <span class="chip ${st.cls}">${st.label}</span>
+        </span>
+        <span class="inv-card-meta">
+          <span>${fmtTime(inv.created_at)}</span>
+          <span>·</span>
+          <span>${inv.item_count} صنف</span>
+          <span>·</span>
+          <span>${METHOD[inv.payment_method] || inv.payment_method}</span>
+        </span>
+        <span class="inv-card-bottom">
+          <span class="inv-card-total">${money(inv.total_piasters)} <small class="muted">ج.م</small></span>
+          <span class="inv-card-open">عرض ‹</span>
+        </span>
+      </button>`;
+    }).join('');
     body.innerHTML = res.invoices.map((inv) => {
       const st = STATUS[inv.status] || STATUS.complete;
       return `

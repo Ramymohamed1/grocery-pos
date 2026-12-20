@@ -67,6 +67,7 @@
   --warn: #8a5a00;      --warn-soft: #faefd7;  --warn-line: #e8d3a4;
   --credit: #5a3a8c;    --credit-soft: #efeaf8; --credit-line: #d6cbec;
   --danger: #9e2020;    --danger-soft: #fae9e7; --danger-line: #edc6c1;
+  --ok: #1a6b3c;        --ok-soft: #e6f3ea;     --ok-line: #c2dfcd;
   --info: #2b5f9e;      --info-soft: #e8f0fa;   --info-line: #cbd9ee;
 
   /* شكل */
@@ -116,6 +117,7 @@
   --warn: #f0b54c;      --warn-soft: rgba(240, 181, 76, .12);  --warn-line: rgba(240, 181, 76, .32);
   --credit: #b7a0ff;    --credit-soft: rgba(183, 160, 255, .12); --credit-line: rgba(183, 160, 255, .3);
   --danger: #ff7a6e;    --danger-soft: rgba(255, 122, 110, .12); --danger-line: rgba(255, 122, 110, .3);
+  --ok: #57c98a;        --ok-soft: rgba(87, 201, 138, .13);     --ok-line: rgba(87, 201, 138, .32);
   --info: #7fb0ff;      --info-soft: rgba(127, 176, 255, .12);   --info-line: rgba(127, 176, 255, .3);
 
   --radius: 16px;
@@ -1142,6 +1144,28 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 
 #invSummary { margin-bottom: var(--s3); }
 
+.chip.st-complete { border-color: var(--ok-line); color: var(--ok); background: var(--ok-soft); }
+.chip.st-partial  { border-color: var(--warn-line); color: var(--warn); background: var(--warn-soft); }
+.chip.st-returned { border-color: var(--danger-line); color: var(--danger); background: var(--danger-soft); }
+
+/* كروت الفواتير — بديل الجدول على الموبايل */
+.inv-cards { display: none; flex-direction: column; gap: 8px; }
+.inv-card {
+  display: flex; flex-direction: column; gap: 8px;
+  width: 100%; padding: 12px 14px;
+  background: var(--elevated); border: 1.5px solid var(--line-2); border-radius: 12px;
+  box-shadow: var(--shadow-sm); font: inherit; color: var(--ink);
+  text-align: start; cursor: pointer;
+}
+.inv-card:active { background: var(--accent-soft); }
+.inv-card:focus-visible { outline: none; box-shadow: var(--ring); }
+.inv-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.inv-card-num { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.inv-card-meta { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.inv-card-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.inv-card-total { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.inv-card-open { color: var(--accent); font-weight: 700; font-size: 13px; }
+
 #invTable tbody tr { cursor: pointer; }
 #invTable tbody tr:hover { background: var(--accent-soft); }
 #invTable tbody tr:focus-visible { outline: none; box-shadow: var(--ring); background: var(--accent-soft); }
@@ -1158,10 +1182,21 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 .inv-pager .btn[disabled] { opacity: .45; cursor: not-allowed; }
 
 @media (max-width: 900px) {
+  /* العنوان سطر لوحده والفترة سطر تحته — مفيش تداخل */
+  .page-head { display: block; }
+  .page-head h2 { display: block; font-size: 20px; line-height: 1.45; margin: 0 0 10px; }
+  .page-head p { display: block; font-size: 12.5px; line-height: 1.7; margin: 0 0 14px; }
+  .page-head-actions { width: 100%; margin-top: 0; }
+  .page-head-actions .inline-field {
+    width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 5px;
+  }
+  .page-head-actions .inline-field > span { font-size: 12px; color: var(--muted); }
+  .page-head-actions .inline-field .input { width: 100%; }
+
   .inv-filters { width: 100%; }
   .filter-btn { flex: 1 1 auto; padding: 0 8px; font-size: 12.5px; min-height: 40px; }
-  #invTable th:nth-child(3), #invTable td:nth-child(3) { display: none; } /* الكاشير */
-  #invTable th:last-child, #invTable td:last-child { display: none; } /* «عرض» — الصف نفسه بيتضغط */
-  #invTable { min-width: 460px; }
+  /* على الموبايل: كروت بدل جدول، مفيش سكرول أفقي */
+  .inv-table-card { display: none; }
+  .inv-cards { display: flex; }
   .inv-pager { justify-content: space-between; }
 }
