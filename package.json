@@ -13,7 +13,8 @@
     "verify": "node --no-warnings test/verify.mjs",
     "shots": "node tools/shots.mjs && node tools/shots2.mjs",
     "verify:v2": "node --no-warnings test/verify-v2.mjs",
-    "start:dev": "POS_DB=./data/pos.db POS_ALLOW_EPHEMERAL=1 SEED_ON_EMPTY=1 node --no-warnings src/server.mjs"
+    "start:dev": "POS_DB=./data/pos.db POS_ALLOW_EPHEMERAL=1 SEED_ON_EMPTY=1 node --no-warnings src/server.mjs",
+    "test": "node --no-warnings test/run-all.mjs"
   },
   "devDependencies": {
     "puppeteer-core": "^23.11.1"

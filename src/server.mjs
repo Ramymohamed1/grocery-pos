@@ -96,6 +96,7 @@ if (isEmpty) {
   if (seedAllowed) {
     seedResult = seedIfEmpty(db);
     console.log(`      تم تجهيز محل تجريبي: ${seedResult.products ?? ''} صنف (SEED_ON_EMPTY=1)`);
+    console.warn('      ⚠️  الزرع الأول خلص — شيل SEED_ON_EMPTY واعمل ديبلوي تاني. لو فضل متظبط، أي قرص يتمسح هيعيد الزرع في صمت.');
   } else if (IS_PROD) {
     fatal('db_empty_seed_not_allowed', [
       'قاعدة البيانات فاضية في الإنتاج — مفيش منتجات خالص.',
@@ -108,6 +109,11 @@ if (isEmpty) {
 }
 // الزرع بيحصل بعد الميجريشن — نتأكد إن name_search مبني على النسخة الحالية
 ensureNameSearch(db);
+
+// لو العلم لسه متظبط على قاعدة فيها داتا: تحذير كل إقلاع (مش بنزرع، بس الخطر قايم)
+if (seedAllowed && !isEmpty) {
+  console.warn('      ⚠️  SEED_ON_EMPTY لسه متظبط والقاعدة فيها داتا — شيله. أي قرص يتمسح هيعيد الزرع في صمت.');
+}
 
 // تسجيل الإقلاع + طبع عدد الصفوف
 const boot = registerBoot(db);

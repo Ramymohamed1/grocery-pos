@@ -1,0 +1,66 @@
+// ============================================================================
+//  npm test — بيشغّل السويتين على قاعدة مؤقتة من غير أي إعداد يدوي.
+//  ١) test/verify.mjs     (الشكل القديم — 61 فحص)
+//  ٢) test/verify-v2.mjs  (v2 — snapshot/دلتا/بحث/صفحات/رفض الإقلاع)
+// ============================================================================
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(here, '..');
+const DB_FILE = '/tmp/pos-test-suite.db';
+const PORT = 3310;
+const BASE = `http://127.0.0.1:${PORT}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+try { fs.unlinkSync(DB_FILE); } catch { /* مفيش ملف قديم */ }
+
+const server = spawn(process.execPath, ['--no-warnings', 'src/server.mjs'], {
+  cwd: ROOT,
+  env: {
+    ...process.env,
+    POS_DB: DB_FILE,
+    PORT: String(PORT),
+    POS_AUTH: '',
+    SEED_ON_EMPTY: '1',      // القاعدة جديدة كل مرة
+    POS_ALLOW_EPHEMERAL: '1', // /tmp مش على قرص دائم — تطوير/اختبار بس
+  },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+server.stdout.on('data', () => {});
+server.stderr.on('data', (d) => process.stderr.write(d));
+
+let up = false;
+for (let i = 0; i < 100; i++) {
+  try { const r = await fetch(`${BASE}/api/health`); if (r.ok) { up = true; break; } } catch { /* لسه */ }
+  await sleep(150);
+}
+if (!up) {
+  console.error('❌ السيرفر ماقامش للاختبار');
+  server.kill('SIGTERM');
+  process.exit(1);
+}
+
+function run(cmd, args) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { cwd: ROOT, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.stderr.on('data', (d) => { out += d; });
+    p.on('exit', (code) => resolve({ code, out }));
+  });
+}
+
+const legacy = await run(process.execPath, ['--no-warnings', 'test/verify.mjs', BASE]);
+process.stdout.write(legacy.out);
+const v2 = await run(process.execPath, ['--no-warnings', 'test/verify-v2.mjs']);
+process.stdout.write(v2.out);
+
+server.kill('SIGTERM');
+await sleep(200);
+
+const ok = legacy.code === 0 && v2.code === 0;
+console.log(ok ? '\n✅ السويتين نجحوا\n' : '\n❌ فيه فحوصات فشلت\n');
+process.exit(ok ? 0 : 1);
