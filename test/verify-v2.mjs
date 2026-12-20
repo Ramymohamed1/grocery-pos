@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { normalize_ar, NORMALIZER_VERSION } from '../src/normalize.mjs';
+import { openDb, nextProductId } from '../src/db.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -337,6 +338,102 @@ async function main() {
   const tmpB = await post('/api/products', { name_ar: 'صنف بعد الحذف', unit: 'piece', purchase_price_piasters: 100, sale_price_piasters: 200 });
   check('id المحذوف ميتعادش', tmpB.data.product.id > tmpId, `${tmpId} → ${tmpB.data.product.id}`);
   check('ids موجبة', tmpId > 0 && tmpB.data.product.id > 0);
+
+
+  // ------------------------------------------------- ٦و) العدّاد -------------
+  section('٦و) عدّاد الـids');
+  // إدخال اترول باك: الشرائح الغلط بترمي جوه الترانزاكشن بعد ما الـid اتحجز
+  const beforeRollback = (await get('/api/products?page=1&per_page=1&sort=updated')).data.products[0].id;
+  const rollbackTry = await post('/api/products', {
+    name_ar: 'صنف هيترول باك', unit: 'piece', purchase_price_piasters: 100, sale_price_piasters: 200,
+    tiers: [{ min_qty_milli: 0, unit_price_piasters: 100 }],
+  });
+  check('إدخال غلط اترول باك (400)', rollbackTry.status === 400, `${rollbackTry.status}`);
+  const afterRollback = await post('/api/products', { name_ar: 'صنف بعد الترول باك', unit: 'piece', purchase_price_piasters: 100, sale_price_piasters: 200 });
+  check('بعد الترول باك الإدخال نجح', afterRollback.status === 200);
+  check('الـid بعد الترول باك أكبر من اللي قبله', afterRollback.data.product.id > beforeRollback,
+    `${beforeRollback} → ${afterRollback.data.product.id}`);
+  const ghost = await get(`/api/products?q=${encodeURIComponent('صنف هيترول باك')}&per_page=5`);
+  check('مفيش صف اتسجل من المحاولة الفاشلة', ghost.data.total_count === 0);
+
+  // العدّاد مينقصش + بيحسب المحذوفين: نفتح نسخة من القاعدة ونتعامل معاها مباشرة
+  const seqDbFile = '/tmp/pos-v2-seq.db';
+  try { fs.unlinkSync(seqDbFile); } catch {}
+  const seqDb = openDb(seqDbFile);
+  const id1 = nextProductId(seqDb);
+  const insP = seqDb.prepare(`INSERT INTO products (id, name_ar, unit, purchase_price_piasters, sale_price_piasters,
+      stock_milli, min_stock_milli, created_at, updated_at, name_search) VALUES (?,?,?,?,?,0,0,?,?,?)`);
+  const nowIso = new Date().toISOString();
+  insP.run(id1, 'صنف أ', 'piece', 100, 200, nowIso, nowIso, normalize_ar('صنف أ'));
+  seqDb.prepare('DELETE FROM products WHERE id = ?').run(id1);
+  seqDb.prepare('INSERT INTO product_tombstones (product_id, removed_at) VALUES (?,?)').run(id1, nowIso);
+  const id2 = nextProductId(seqDb);
+  check('العدّاد مبيقصش بعد الحذف', id2 > id1, `${id1} → ${id2}`);
+
+  // استرجاع من نسخة احتياطية: ننسخ الملف، نمسحه، نرجّعه، ونتأكد إن العدّاد لسه فوق
+  const backupFile = '/tmp/pos-v2-seq-backup.db';
+  try { fs.unlinkSync(backupFile); } catch {}
+  seqDb.exec(`VACUUM INTO '${backupFile}'`);
+  seqDb.close();
+  fs.copyFileSync(backupFile, seqDbFile);
+  const restored = openDb(seqDbFile);
+  const id3 = nextProductId(restored);
+  check('بعد الاسترجاع من نسخة: id جديد > المحذوف', id3 > id1, `${id1} → ${id3}`);
+  restored.close();
+
+  // ------------------------------------------------- ٦ز) الـtriggers ---------
+  section('٦ز) triggers: عدد الكتابات ومنع الـrecursion');
+  const trigFile = '/tmp/pos-v2-trig.db';
+  try { fs.unlinkSync(trigFile); } catch {}
+  const tdb = openDb(trigFile);
+  const tNow = new Date().toISOString();
+  tdb.prepare(`INSERT INTO products (id, name_ar, unit, purchase_price_piasters, sale_price_piasters,
+      stock_milli, min_stock_milli, created_at, updated_at, name_search) VALUES (1,'صنف تريجر','piece',100,200,10000,1000,?,?,?)`)
+    .run(tNow, tNow, normalize_ar('صنف تريجر'));
+  const changes = () => tdb.prepare('SELECT total_changes() AS n').get().n;
+
+  // تعديل من غير updated_at: المفروض ٢ كتابة (التعديل + ختم السيرفر)
+  let c0 = changes();
+  tdb.prepare('UPDATE products SET stock_milli = stock_milli + 500 WHERE id = 1').run();
+  check('تعديل من غير updated_at = كتابتين (تعديل + ختم)', changes() - c0 === 2, String(changes() - c0));
+
+  // تعديل بيحدّث updated_at بنفسه: كتابة واحدة بس
+  c0 = changes();
+  tdb.prepare('UPDATE products SET stock_milli = stock_milli + 500, updated_at = ? WHERE id = 1').run(new Date().toISOString());
+  // لو التطبيق كتب نفس الميلي ثانية، الـtrigger بيختم تاني — فالسقف ٢ كتابة
+  check('تعديل بيختم updated_at بنفسه ≤ ٢ كتابة', changes() - c0 <= 2, String(changes() - c0));
+
+  // شرائح الوزن: الإدخال بيلمس الأب مرة واحدة
+  c0 = changes();
+  tdb.prepare('INSERT INTO product_tiers (product_id, min_qty_milli, unit_price_piasters) VALUES (1, 5000, 1300)').run();
+  // شريحة + ختم الأب (+ ختم تاني لو نفس الميلي ثانية) — السقف ٣
+  check('إدخال شريحة ≤ ٣ كتابات (شريحة + ختم الأب)', changes() - c0 <= 3, String(changes() - c0));
+  const touched = tdb.prepare('SELECT updated_at FROM products WHERE id = 1').get().updated_at;
+  check('updated_at بتاع الأب اتغيّر بعد الشريحة', touched !== tNow, `${tNow} → ${touched}`);
+
+  const rec = tdb.prepare('PRAGMA recursive_triggers').get();
+  check('recursive_triggers مقفول صريح في schema.sql', Object.values(rec)[0] === 0, JSON.stringify(rec));
+  // الشرط WHEN NEW.updated_at IS OLD.updated_at بيمنع إعادة الختم لو القيمة اتغيّرت
+  tdb.prepare('UPDATE products SET updated_at = ? WHERE id = 1').run('2020-01-01T00:00:00.000Z');
+  const c1 = changes();
+  tdb.prepare('UPDATE products SET stock_milli = stock_milli + 1, updated_at = ? WHERE id = 1').run('2030-01-01T00:00:00.000Z');
+  check('الشرط WHEN بيمنع ختم تاني لما updated_at بيتغيّر', changes() - c1 === 1, String(changes() - c1));
+  tdb.close();
+
+  // ------------------------------------------------- ٦ح) بيع أوفلاين ---------
+  section('٦ح) trigger البيع في مسار الأوفلاين');
+  const offProd = (await get('/api/products?per_page=200')).data.products.find((p) => p.stock_milli >= 3000);
+  const beforeOff = offProd.stock_milli;
+  const offSale = await post('/api/sales', {
+    payment_method: 'cash', offline: true, created_at: new Date().toISOString(),
+    lines: [{ product_id: offProd.id, qty_milli: 1000 }],
+  });
+  check('بيع أوفلاين اتعمل', offSale.status === 200, JSON.stringify(offSale.data?.error || '').slice(0, 80));
+  const afterOff = (await get(`/api/products?q=${encodeURIComponent(offProd.barcode)}&per_page=5`)).data.products
+    .find((p) => p.id === offProd.id);
+  check('updated_at اترفع من trigger البيع (أوفلاين)', afterOff.updated_at !== offProd.updated_at,
+    `${offProd.updated_at} → ${afterOff.updated_at}`);
+  check('المخزون نقص في الأوفلاين', afterOff.stock_milli === beforeOff - 1000, `${beforeOff} → ${afterOff.stock_milli}`);
 
   // ------------------------------------------------- ٦هـ) سقف الـsnapshot ----
   section('٦هـ) سقف الـsnapshot (413)');

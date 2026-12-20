@@ -17,6 +17,9 @@
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 PRAGMA synchronous = NORMAL;
+PRAGMA busy_timeout = 5000;
+-- الـtriggers مش متداخلة: قفلها صريح عشان مفيش recursion حتى لو اتصدرت أونلاين
+PRAGMA recursive_triggers = OFF;
 
 -- ---------------------------------------------------------------------------
 -- Settings (shop name, cashier on duty…)

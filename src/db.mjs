@@ -116,8 +116,10 @@ export function nextProductId(db) {
   const row = db.prepare('SELECT next_id FROM product_id_seq WHERE id = 1').get();
   const fromSeq = row ? row.next_id : 1;
   const fromMax = db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS n FROM products').get().n;
-  const id = Math.max(fromSeq, fromMax);
-  db.prepare('UPDATE product_id_seq SET next_id = ? WHERE id = 1').run(id + 1);
+  // الـids المحذوفة فوق الـmax (بعد استرجاع نسخة احتياطية مثلاً) لازم تتحسب
+  const fromTomb = db.prepare('SELECT COALESCE(MAX(product_id), 0) + 1 AS n FROM product_tombstones').get().n;
+  const id = Math.max(fromSeq, fromMax, fromTomb);
+  db.prepare('UPDATE product_id_seq SET next_id = MAX(next_id, ?) WHERE id = 1').run(id + 1);
   return id;
 }
 

@@ -104,6 +104,7 @@ const CATALOGUE = [
 const CUSTOMERS = ['عم صابر عبد الحميد', 'أم محمد السيد', 'حسن الطيب'];
 
 import { normalize_ar } from './normalize.mjs';
+import { nextProductId } from './db.mjs';
 
 export function seedIfEmpty(db, { force = false } = {}) {
   const count = db.prepare('SELECT COUNT(*) AS n FROM products').get().n;
@@ -111,10 +112,10 @@ export function seedIfEmpty(db, { force = false } = {}) {
 
   const now = new Date().toISOString();
   const insert = db.prepare(
-    `INSERT INTO products (name_ar, barcode, unit, purchase_price_piasters, sale_price_piasters,
+    `INSERT INTO products (id, name_ar, barcode, unit, purchase_price_piasters, sale_price_piasters,
                            stock_milli, min_stock_milli, tracks_serial, warranty_months, is_spice,
                            created_at, updated_at, name_search)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const insertTier = db.prepare(
     'INSERT INTO product_tiers (product_id, min_qty_milli, unit_price_piasters) VALUES (?, ?, ?)'
@@ -137,7 +138,7 @@ export function seedIfEmpty(db, { force = false } = {}) {
       const stockMilli = unit === 'piece' ? stock * 1000 : stock;
       const minMilli = unit === 'piece' ? min * 1000 : min;
       const info = insert.run(
-        name, barcode, unit, buy, sell, stockMilli, minMilli,
+        nextProductId(db), name, barcode, unit, buy, sell, stockMilli, minMilli,
         opts.serial ? 1 : 0, opts.warranty || 0, opts.spice ? 1 : 0, now, now, normalize_ar(name)
       );
       for (const [minQty, price] of opts.tiers || []) {
