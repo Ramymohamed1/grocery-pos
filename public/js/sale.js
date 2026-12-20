@@ -146,14 +146,23 @@ function findProductByBarcode(code) {
   return state.products.find((p) => p.barcode === clean);
 }
 
-function handleScan(raw) {
+async function handleScan(raw) {
   let qty = null;
   let code = normalizeDigits(raw).trim();
   const m = code.match(/^(\d+(?:[.,]\d+)?)\s*[*x×]\s*(.+)$/i);
   if (m) { qty = parseQty(m[1]); code = m[2].trim(); }
 
+  // ١) المصفوفة المحلية الأول (شغالة أوفلاين)
   const exact = findProductByBarcode(code);
   if (exact) { addToCart(exact, qty); return; }
+
+  // ٢) مش موجود محليًا — اسأل السيرفر بالباركود بالظبط
+  if (code) {
+    try {
+      const res = await api(`/api/products/barcode/${encodeURIComponent(code)}`);
+      if (res?.product) { addToCart(res.product, qty); return; }
+    } catch { /* 404 أو أوفلاين — نكمل بالبحث */ }
+  }
 
   const byName = state.products.filter((p) => p.name_ar.includes(code));
   if (byName.length === 1) { addToCart(byName[0], qty); return; }

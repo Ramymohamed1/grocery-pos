@@ -11,7 +11,8 @@
     "start": "node --no-warnings src/server.mjs",
     "seed": "node --no-warnings src/seed-cli.mjs --force",
     "verify": "node --no-warnings test/verify.mjs",
-    "shots": "node tools/shots.mjs && node tools/shots2.mjs"
+    "shots": "node tools/shots.mjs && node tools/shots2.mjs",
+    "verify:v2": "node --no-warnings test/verify-v2.mjs"
   },
   "devDependencies": {
     "puppeteer-core": "^23.11.1"

@@ -17,7 +17,8 @@ services:
     region: frankfurt
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
-    autoDeploy: true
+    # النشر يدوي بقصد: مفيش ديبلوي لايف من غير موافقة. شوف DEPLOY.md
+    autoDeploy: false
     envVars:
       - key: POS_DB
         value: /var/data/pos.db

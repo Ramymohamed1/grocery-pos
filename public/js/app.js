@@ -4,7 +4,7 @@
 import {
   $, $$, money, egp, escapeHtml, toast, openModal, isModalOpen, fmtTime,
 } from './util.js';
-import { api, cache, conn, outbox, syncOutbox, pendingCount, SHOP, OfflineError } from './api.js';
+import { api, cache, conn, outbox, syncOutbox, pendingCount, SHOP, OfflineError, ApiError } from './api.js';
 import { initSale, renderCart, renderLastSales, clearCart, pay } from './sale.js';
 import { initScreens, refreshView } from './screens.js';
 
@@ -22,6 +22,8 @@ export const state = {
   lastSales: [],
   today: null,
   cashier: (typeof localStorage !== 'undefined' && localStorage.getItem(CASHIER_KEY)) || 'الكاشير',
+  // آخر server_time من snapshot الأصناف — بنبعت منه updated_since للدلتا
+  catalogServerTime: null,
 };
 
 // ------------------------------------------------------------------- boot ---
@@ -192,14 +194,53 @@ export async function refreshState() {
 
 export async function refreshCatalogue() {
   try {
-    const res = await api('/api/products?limit=2000');
-    state.products = res.products;
-    cache.setProducts(res.products);
+    // snapshot كامل أول مرة، وبعده دلتا بـupdated_since (السيرفر بيطرح ٥ ثواني overlap)
+    const since = state.catalogServerTime;
+    const path = since
+      ? `/api/products?snapshot=1&updated_since=${encodeURIComponent(since)}`
+      : '/api/products?snapshot=1';
+    let res;
+    try {
+      res = await api(path);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'snapshot_too_large') {
+        res = await loadCatalogueByPages();
+      } else throw err;
+    }
+    if (res.full || !state.products.length) {
+      state.products = res.products;
+    } else {
+      const byId = new Map(state.products.map((p) => [p.id, p]));
+      for (const p of res.products) byId.set(p.id, p);
+      // الحذف بيتطبق بس لو removed_at أحدث من النسخة اللي عند العميل
+      const tombstones = res.deleted || (res.deleted_ids || []).map((id) => ({ product_id: id, removed_at: res.server_time }));
+      for (const t of tombstones) {
+        const local = byId.get(t.product_id);
+        if (!local || !local.updated_at || String(t.removed_at) >= String(local.updated_at)) byId.delete(t.product_id);
+      }
+      state.products = [...byId.values()]
+        .filter((p) => p.is_active)
+        .sort((a, b) => a.name_ar.localeCompare(b.name_ar, 'ar'));
+    }
+    state.catalogServerTime = res.server_time;
+    cache.setProducts(state.products);
     const cs = await api('/api/customers');
     state.customers = cs.customers;
     cache.setCustomers(cs.customers);
     updateNetChip();
   } catch { /* offline: نكمل بالكاش */ }
+}
+
+/** لو الكتالوج أكبر من سقف الـsnapshot: نحمّل بالصفحات بدل ما نقع */
+export async function loadCatalogueByPages(perPage = 200, maxRows = 20000) {
+  const first = await api(`/api/products?page=1&per_page=${perPage}`);
+  const all = [...first.products];
+  const pages = Math.min(first.pages, Math.ceil(maxRows / perPage));
+  for (let pg = 2; pg <= pages; pg++) {
+    const r = await api(`/api/products?page=${pg}&per_page=${perPage}`);
+    all.push(...r.products);
+  }
+  return { products: all, count: all.length, full: true, deleted_ids: [], deleted: [], server_time: new Date().toISOString() };
 }
 
 // ---------------------------------------------------------------- cashier ---

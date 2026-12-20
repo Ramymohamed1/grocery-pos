@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { normalize_ar, NORMALIZER_VERSION } from './normalize.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -20,6 +21,109 @@ function migrate(db) {
     db.exec('ALTER TABLE returns ADD COLUMN sale_id INTEGER REFERENCES sales (id)');
     db.exec('CREATE INDEX IF NOT EXISTS returns_sale_idx ON returns (sale_id)');
   }
+
+  // --- v2: البحث العربي + الدلتا -------------------------------------------
+  if (!cols('products').includes('name_search')) {
+    db.exec('ALTER TABLE products ADD COLUMN name_search TEXT');
+  }
+
+  // updated_at: الباكفيل من created_at — بس للصفوف اللي تاريخها سليم
+  const badDates = db.prepare(`SELECT COUNT(*) AS n FROM products
+                                WHERE created_at IS NULL OR created_at = ''
+                                   OR datetime(created_at) IS NULL`).get().n;
+  if (badDates) console.warn(`[migrate] ${badDates} صنف تاريخه مش سليم — updated_at هياخد وقت الميجريشن`);
+  db.exec(`UPDATE products SET updated_at = created_at
+             WHERE (updated_at IS NULL OR updated_at = '')
+               AND created_at IS NOT NULL AND created_at <> ''
+               AND datetime(created_at) IS NOT NULL`);
+  db.exec(`UPDATE products SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE updated_at IS NULL OR updated_at = ''`);
+
+  db.exec('CREATE INDEX IF NOT EXISTS products_active_name_idx ON products (is_active, name_ar)');
+  db.exec('CREATE INDEX IF NOT EXISTS products_updated_idx ON products (updated_at)');
+  db.exec(`CREATE TABLE IF NOT EXISTS product_tombstones (
+             product_id INTEGER PRIMARY KEY,
+             removed_at TEXT NOT NULL)`);
+  db.exec('CREATE INDEX IF NOT EXISTS product_tombstones_removed_idx ON product_tombstones (removed_at)');
+
+  // فهرس فريد جزئي على الباركود — لو فيه تكرار في قاعدة قديمة منكسرش الإقلاع
+  try {
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS products_barcode_unique_idx
+               ON products (barcode) WHERE barcode IS NOT NULL AND barcode <> ''`);
+  } catch (err) {
+    console.error('[migrate] فهرس الباركود الفريد ما اتعملش (فيه تكرار؟):', err.message);
+  }
+
+  // كل تعديل على المنتج من غير ما يحدّث updated_at بنفسه → السيرفر يختمه
+  db.exec(`CREATE TRIGGER IF NOT EXISTS products_touch_self
+             AFTER UPDATE ON products
+             WHEN NEW.updated_at IS OLD.updated_at
+             BEGIN
+               UPDATE products SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                WHERE id = NEW.id;
+             END`);
+  // تعديل شرائح الوزن لازم يبان في الدلتا
+  for (const ev of ['INSERT', 'UPDATE', 'DELETE']) {
+    const ref = ev === 'DELETE' ? 'OLD' : 'NEW';
+    db.exec(`CREATE TRIGGER IF NOT EXISTS product_tiers_touch_${ev.toLowerCase()}
+               AFTER ${ev} ON product_tiers
+               BEGIN
+                 UPDATE products SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                  WHERE id = ${ref}.product_id;
+               END`);
+  }
+
+  // عدّاد ids: الحذف مينفعش يسمح بإعادة استخدام id (هيكسر الـtombstones)
+  db.exec('CREATE TABLE IF NOT EXISTS product_id_seq (id INTEGER PRIMARY KEY CHECK (id = 1), next_id INTEGER NOT NULL)');
+  db.exec('INSERT OR IGNORE INTO product_id_seq (id, next_id) SELECT 1, COALESCE(MAX(id), 0) + 1 FROM products');
+
+  purgeTombstones(db);
+  ensureNameSearch(db);
+}
+
+/** يحذف آثار الحذف الأقدم من ٦٠ يوم — بعد كده العميل بيعمل refresh كامل */
+export function purgeTombstones(db, days = 60) {
+  const cutoff = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
+  const info = db.prepare('DELETE FROM product_tombstones WHERE removed_at < ?').run(cutoff);
+  if (info.changes) console.log(`[migrate] اتمسح ${info.changes} tombstone أقدم من ${days} يوم`);
+}
+
+/** يعيد بناء name_search لو نسخة الـnormalizer اتغيّرت أو العمود فاضي */
+export function ensureNameSearch(db) {
+  db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)');
+  const stored = db.prepare("SELECT value FROM settings WHERE key = 'name_search_version'").get();
+  const storedVersion = stored ? Number(stored.value) : 0;
+  const rows = db.prepare('SELECT id, name_ar, name_search FROM products').all();
+  const stale = rows.filter((r) => r.name_search !== normalize_ar(r.name_ar));
+  if (storedVersion === NORMALIZER_VERSION && !stale.length) return;
+
+  const upd = db.prepare('UPDATE products SET name_search = ? WHERE id = ?');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const r of rows) upd.run(normalize_ar(r.name_ar), r.id);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('name_search_version', ?)\n                ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(String(NORMALIZER_VERSION));
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
+    throw err;
+  }
+  console.log(`[migrate] name_search اتعمله rebuild لـ${rows.length} صنف (نسخة ${storedVersion} → ${NORMALIZER_VERSION})`);
+}
+
+/** يحجز id جديد للمنتج — الحذف مينفعش يخلي id يتعاد استخدامه */
+export function nextProductId(db) {
+  const row = db.prepare('SELECT next_id FROM product_id_seq WHERE id = 1').get();
+  const fromSeq = row ? row.next_id : 1;
+  const fromMax = db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS n FROM products').get().n;
+  const id = Math.max(fromSeq, fromMax);
+  db.prepare('UPDATE product_id_seq SET next_id = ? WHERE id = 1').run(id + 1);
+  return id;
+}
+
+/** بعد حذف منتج: العدّاد لازم يعدّي الـid المحذوف */
+export function reserveDeletedProductId(db, id) {
+  db.prepare('UPDATE product_id_seq SET next_id = MAX(next_id, ?) WHERE id = 1').run(id + 1);
 }
 
 /** Run fn inside one write transaction; roll everything back on error. */

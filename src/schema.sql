@@ -46,11 +46,22 @@ CREATE TABLE IF NOT EXISTS products (
   is_active               INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
   created_at              TEXT    NOT NULL,
   updated_at              TEXT    NOT NULL,
+  -- نسخة مطبَّعة من الاسم للبحث العربي (تشكيل/ألف/يا/تاء/أرقام)
+  name_search             TEXT,
   CHECK (barcode IS NULL OR length(trim(barcode)) > 0)
 );
 
 CREATE INDEX IF NOT EXISTS products_name_idx ON products (name_ar);
 CREATE INDEX IF NOT EXISTS products_active_idx ON products (is_active);
+CREATE INDEX IF NOT EXISTS products_active_name_idx ON products (is_active, name_ar);
+CREATE INDEX IF NOT EXISTS products_updated_idx ON products (updated_at);
+
+-- أثر الحذف النهائي — الدلتا بترجّع deleted_ids منه
+CREATE TABLE IF NOT EXISTS product_tombstones (
+  product_id  INTEGER PRIMARY KEY,
+  removed_at  TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS product_tombstones_removed_idx ON product_tombstones (removed_at);
 
 -- أسعار حسب الوزن (العطارة): من كمية كذا، سعر الكيلو كذا
 CREATE TABLE IF NOT EXISTS product_tiers (

@@ -335,15 +335,30 @@ function printReport(r) {
 }
 
 // --------------------------------------------------------------- products ---
+// البحث والترقيم على السيرفر — مش بنحمّل ٢٠٠٠ صنف ونفلتر في المتصفح.
 let productsCache = [];
+const prodUi = { q: '', page: 1, perPage: 50, pages: 1, total: 0 };
 
 export function initProducts() {
-  $('#productSearch').addEventListener('input', debounce(paintProducts, 120));
-  $('#lowOnly').addEventListener('change', paintProducts);
-  $('#spiceOnly').addEventListener('change', paintProducts);
+  $('#productSearch').addEventListener('input', debounce(() => {
+    prodUi.q = $('#productSearch').value || '';
+    prodUi.page = 1;
+    loadProducts();
+  }, 250));
+  $('#lowOnly').addEventListener('change', () => { prodUi.page = 1; loadProducts(); });
+  $('#spiceOnly').addEventListener('change', () => { prodUi.page = 1; loadProducts(); });
   $('#addProductBtn').addEventListener('click', () => productModal(null));
   $('#priceLogBtn').addEventListener('click', () => priceLogModal(null));
   $('#serialSearch').addEventListener('input', debounce(serialSearch, 220));
+
+  $('#prodPager')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-page]');
+    if (!btn) return;
+    const next = Number(btn.dataset.page);
+    if (!next || next === prodUi.page) return;
+    prodUi.page = next;
+    loadProducts({ keepScroll: true });
+  });
 
   $('#productsBody').addEventListener('click', (e) => {
     const edit = e.target.closest('[data-edit]');
@@ -361,27 +376,66 @@ export function initProducts() {
   });
 }
 
-export async function loadProducts() {
-  try {
-    const res = await api('/api/products?all=1&limit=2000');
-    productsCache = res.products;
-  } catch {
-    productsCache = cache.products();
-  }
-  paintProducts();
+function productsQuery() {
+  const params = new URLSearchParams({
+    page: String(prodUi.page),
+    per_page: String(prodUi.perPage),
+    active: 'all',
+    sort: 'name',
+  });
+  const q = normalizeDigits(prodUi.q).trim();
+  if (q) params.set('q', q);
+  if ($('#lowOnly').checked) params.set('low', '1');
+  if ($('#spiceOnly').checked) params.set('spice', '1');
+  return params;
 }
 
-function paintProducts() {
-  const term = normalizeDigits($('#productSearch').value || '').trim();
-  const lowOnly = $('#lowOnly').checked;
-  const spiceOnly = $('#spiceOnly').checked;
-  const rows = productsCache.filter((p) => {
-    if (lowOnly && p.stock_milli > p.min_stock_milli) return false;
-    if (spiceOnly && !p.is_spice) return false;
-    if (!term) return true;
-    return p.name_ar.includes(term) || (p.barcode || '').includes(term);
-  });
-  $('#productsBody').innerHTML = rows.length ? rows.map((p) => {
+export async function loadProducts({ keepScroll = false } = {}) {
+  const body = $('#productsBody');
+  if (body && !productsCache.length) {
+    body.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">بيحمّل…</td></tr>';
+  }
+  try {
+    const res = await api(`/api/products?${productsQuery().toString()}`);
+    productsCache = res.products;
+    prodUi.page = res.page;
+    prodUi.pages = res.pages;
+    prodUi.total = res.total_count;
+    paintProducts();
+    paintProductsPager();
+    if (!keepScroll) body?.closest('.card-table')?.scrollTo?.({ top: 0 });
+  } catch (err) {
+    if (err instanceof OfflineError) {
+      productsCache = cache.products();
+      paintProducts('مفيش اتصال — دي نسخة محفوظة من آخر تحميل، والبحث بالسيرفر مش شغال.');
+      paintProductsPager();
+    } else {
+      toast(err.message, 'err');
+    }
+  }
+}
+
+function paintProductsPager() {
+  const pager = $('#prodPager');
+  if (!pager) return;
+  if (prodUi.pages > 1) {
+    pager.hidden = false;
+    pager.innerHTML = `
+      <button class="btn btn-ghost" data-page="${prodUi.page - 1}" ${prodUi.page <= 1 ? 'disabled' : ''}>السابق</button>
+      <span class="muted">صفحة ${prodUi.page} من ${prodUi.pages} · ${prodUi.total} صنف</span>
+      <button class="btn btn-ghost" data-page="${prodUi.page + 1}" ${prodUi.page >= prodUi.pages ? 'disabled' : ''}>التالي</button>`;
+  } else {
+    pager.hidden = false;
+    pager.innerHTML = `<span class="muted">${prodUi.total} صنف</span>`;
+  }
+}
+
+function paintProducts(note = '') {
+  const rows = productsCache;
+  const banner = note
+    ? `<tr><td colspan="8" class="muted" style="text-align:center;padding:10px">${escapeHtml(note)}</td></tr>`
+    : '';
+  $('#productsBody').innerHTML = banner + (rows.length ? rows.map((p) => {
     const low = p.stock_milli <= p.min_stock_milli;
     const badges = [
       p.is_spice ? '<span class="tag tag-spice">عطارة</span>' : '',
@@ -403,7 +457,7 @@ function paintProducts() {
           <button class="link" data-hist="${p.id}">السجل</button>
         </td>
       </tr>`;
-  }).join('') : '<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">مفيش أصناف مطابقة</td></tr>';
+  }).join('') : '<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">مفيش أصناف مطابقة</td></tr>');
 }
 
 function tierRowsHtml(tiers) {
