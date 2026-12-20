@@ -21,8 +21,47 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const AUTH = process.env.POS_AUTH || ''; // "user:pass" to require Basic auth
 
+// --- فحص مكان الداتا: لازم تبان في اللوج لو مش على القرص الدائم -------------
+const DATA_DIR = process.env.POS_DATA_DIR || '/var/data';
+const IS_PROD = process.env.NODE_ENV === 'production';
+const DB_ABS = path.resolve(DB_FILE);
+
+function storageReport() {
+  const onDisk = DB_ABS === DATA_DIR || DB_ABS.startsWith(DATA_DIR + path.sep);
+  const dirExists = fs.existsSync(path.dirname(DB_ABS));
+  const problems = [];
+  if (!onDisk) problems.push(`الداتا مش على القرص الدائم (${DATA_DIR}) — أي إعادة تشغيل أو نشر هتمسح الفواتير`);
+  if (!dirExists) problems.push(`الفولدر ${path.dirname(DB_ABS)} مش موجود — هيتعمل جديد، ومحتواه مش مضمون`);
+  return { onDisk, dirExists, problems };
+}
+
+const storage = storageReport();
+console.log(`      قاعدة البيانات: ${DB_ABS}`);
+console.log(`      القرص الدائم:   ${DATA_DIR} — ${storage.onDisk ? 'المسار جوّاه ✅' : 'المسار برّه ⚠️'}`);
+for (const p of storage.problems) console.warn(`      ⚠️  ${p}`);
+
+// --- الزرع: مش تلقائي. لازم SEED_ON_EMPTY=1، وفي الإنتاج بنفشل بصوت عالي -----
 const db = openDb(DB_FILE);
-const seedResult = seedIfEmpty(db);
+const isEmpty = get(db, 'SELECT COUNT(*) AS n FROM products').n === 0;
+const seedAllowed = process.env.SEED_ON_EMPTY === '1';
+let seedResult = { seeded: false, products: 0 };
+if (isEmpty) {
+  if (seedAllowed && !IS_PROD) {
+    seedResult = seedIfEmpty(db);
+    console.log(`      تم تجهيز محل تجريبي: ${seedResult.products ?? ''} صنف (SEED_ON_EMPTY=1)`);
+  } else if (seedAllowed && IS_PROD) {
+    console.error('\n❌ SEED_ON_EMPTY=1 مرفوض في الإنتاج — القاعدة فاضية ومش هنزرع فيها داتا تجريبية.');
+    console.error('   راجع مكان POS_DB والقرص الدائم. السيرفر مش هيشتغل.');
+    process.exit(1);
+  } else if (IS_PROD) {
+    console.error('\n❌ قاعدة البيانات فاضية في الإنتاج — مفيش منتجات خالص.');
+    console.error(`   المسار: ${DB_ABS} | القرص الدائم: ${DATA_DIR}`);
+    console.error('   الزرع التلقائي متوقف بقصد. لو ده فعلاً أول تشغيل، شغّل الزرع يدويًا أو ظبط القرص.');
+    process.exit(1);
+  } else {
+    console.warn('      ⚠️  القاعدة فاضية ومفيش SEED_ON_EMPTY=1 — الشغل هيبدأ من غير بيانات تجريبية.');
+  }
+}
 // الزرع بيحصل بعد الميجريشن — نتأكد إن name_search مبني على النسخة الحالية
 ensureNameSearch(db);
 

@@ -20,6 +20,8 @@ services:
     # النشر يدوي بقصد: مفيش ديبلوي لايف من غير موافقة. شوف DEPLOY.md
     autoDeploy: false
     envVars:
+      - key: NODE_ENV
+        value: production
       - key: POS_DB
         value: /var/data/pos.db
       - key: TZ

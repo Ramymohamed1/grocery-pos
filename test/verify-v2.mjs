@@ -48,7 +48,7 @@ let server = null;
 async function startServer() {
   server = spawn(process.execPath, ['--no-warnings', path.join(ROOT, 'src/server.mjs')], {
     cwd: ROOT,
-    env: { ...process.env, POS_DB: DB_FILE, PORT: String(PORT), POS_AUTH: '' },
+    env: { ...process.env, POS_DB: DB_FILE, PORT: String(PORT), POS_AUTH: '', SEED_ON_EMPTY: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stdout.on('data', () => {});
@@ -83,6 +83,35 @@ function seedBulk(n) {
   }
   db.exec('COMMIT');
   db.close();
+}
+
+
+/** يشغّل سيرفر بـenv معيّن ويستنى خروجه أو جهوزيته */
+async function spawnProbe({ dbFile, port, env = {}, waitMs = 4000, probePaths = [] }) {
+  try { fs.unlinkSync(dbFile); } catch {}
+  const child = spawn(process.execPath, ['--no-warnings', path.join(ROOT, 'src/server.mjs')], {
+    cwd: ROOT,
+    env: { ...process.env, POS_DB: dbFile, PORT: String(port), POS_AUTH: '', ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d.toString(); });
+  child.stderr.on('data', (d) => { out += d.toString(); });
+  const exit = await Promise.race([
+    new Promise((res) => child.on('exit', (code) => res({ exited: true, code }))),
+    sleep(waitMs).then(() => ({ exited: false, code: null })),
+  ]);
+  let health = false;
+  const probes = {};
+  if (!exit.exited) {
+    try { const r = await fetch(`http://127.0.0.1:${port}/api/health`); health = r.ok; } catch {}
+    for (const pp of probePaths) {
+      try { probes[pp] = await (await fetch(`http://127.0.0.1:${port}${pp}`)).json(); } catch { probes[pp] = null; }
+    }
+    child.kill('SIGTERM');
+    await sleep(200);
+  }
+  return { ...exit, health, out, probes };
 }
 
 async function main() {
@@ -458,6 +487,35 @@ async function main() {
     `${overDelta.status} ${overDelta.data?.error?.code}`);
   const pageStillWorks = await get('/api/products?page=1&per_page=50');
   check('الصفحات لسه شغالة مع السقف', pageStillWorks.status === 200 && pageStillWorks.data.products.length === 50);
+
+
+  // ------------------------------------------------- ٨) الزرع والقرص --------
+  section('٨) الزرع التلقائي والقرص');
+  const emptyProd = await spawnProbe({ dbFile: '/tmp/pos-v2-empty-prod.db', port: 3201, env: { NODE_ENV: 'production' } });
+  check('قاعدة فاضية في الإنتاج → السيرفر بيفشل', emptyProd.exited && emptyProd.code !== 0,
+    `exited=${emptyProd.exited} code=${emptyProd.code}`);
+  check('رسالة الخطأ بتقول القاعدة فاضية', /قاعدة البيانات فاضية في الإنتاج/.test(emptyProd.out),
+    emptyProd.out.split('\n').slice(-3).join(' / ').slice(0, 120));
+  check('السيرفر ماقامش في الإنتاج بالقاعدة الفاضية', emptyProd.health === false);
+
+  const prodWithSeed = await spawnProbe({ dbFile: '/tmp/pos-v2-empty-prod2.db', port: 3202, env: { NODE_ENV: 'production', SEED_ON_EMPTY: '1' } });
+  check('SEED_ON_EMPTY=1 مرفوض في الإنتاج', prodWithSeed.exited && prodWithSeed.code !== 0,
+    `exited=${prodWithSeed.exited} code=${prodWithSeed.code}`);
+  check('رسالة الرفض واضحة', /SEED_ON_EMPTY=1 مرفوض في الإنتاج/.test(prodWithSeed.out));
+
+  const devNoFlag = await spawnProbe({ dbFile: '/tmp/pos-v2-empty-dev.db', port: 3203, probePaths: ['/api/products?page=1&per_page=5'] });
+  check('تطوير من غير flag → بيقوم من غير زرع', devNoFlag.health === true);
+  const devProducts = devNoFlag.probes['/api/products?page=1&per_page=5'];
+  check('مفيش أصناف اتزرعت من غير flag', devProducts?.total_count === 0, String(devProducts?.total_count));
+  check('بيحذّر إن القاعدة فاضية', /القاعدة فاضية ومفيش SEED_ON_EMPTY=1/.test(devNoFlag.out));
+
+  const devSeeded = await spawnProbe({ dbFile: '/tmp/pos-v2-empty-seed.db', port: 3204, env: { SEED_ON_EMPTY: '1' } });
+  check('SEED_ON_EMPTY=1 في التطوير بيزرع', devSeeded.health === true && /محل تجريبي/.test(devSeeded.out));
+
+  const offDisk = await spawnProbe({ dbFile: '/tmp/pos-v2-offdisk.db', port: 3205, env: { SEED_ON_EMPTY: '1', POS_DATA_DIR: '/var/data' } });
+  check('تحذير إن الداتا مش على القرص الدائم', /الداتا مش على القرص الدائم/.test(offDisk.out),
+    offDisk.out.split('\n').filter((l) => l.includes('⚠️')).join(' / ').slice(0, 140));
+  check('اللوج بيطبع المسار الفعلي', /قاعدة البيانات: \/tmp\/pos-v2-offdisk\.db/.test(offDisk.out));
 
   // ------------------------------------------------- ٧) البيع أوفلاين ------
   section('٧) البيع والتزامن');
