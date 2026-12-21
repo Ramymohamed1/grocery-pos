@@ -1645,6 +1645,11 @@ function runIdempotent(req, method, pathname, body, handler) {
   return out;
 }
 
+// آخر مرة فشلت فيها كتابة على القاعدة لسبب مش متوقع (قرص مليان، I/O error).
+// /api/health بيقراها عشان المراقبة تحمرّ بدل ما تفضل خضراء والكاشير مش قادر يبيع.
+let lastDbWriteErrorAt = 0;
+const DB_WRITE_ERROR_WINDOW_MS = 60_000;
+
 const server = http.createServer(async (req, res) => {
   let bodyRead = false;
   // أي body مش مقروء بيتسحب في الآخر — عشان العميل يشوف الرد بدل ECONNRESET
@@ -1673,8 +1678,23 @@ const server = http.createServer(async (req, res) => {
     return serveStatic(req, res, pathname);
   }
   if (pathname === '/api/health') {
-    // عام بقصد: بيفحص إن السيرفر عايش، ومش بيكشف أي داتا
+    // عام بقصد: بيرجع ok والتاريخ بس، ومش بيكشف أي داتا.
+    // مهم: لازم يقرا من القاعدة فعلاً — قبل كده كان بيرد 200 والسيرفر مش قادر
+    // يكتب (قرص مليان/للقراءة فقط) وكل بيعة بتفشل والمراقبة خضراء.
     drain();
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      return sendJson(res, 405, { error: { code: 'method_not_allowed', message: 'الطريقة دي مش مدعومة على المسار ده.' } });
+    }
+    try {
+      const row = get(db, "SELECT value FROM meta WHERE key = 'db_id'");
+      if (!row || !row.value) throw new Error('meta unreadable');
+    } catch (err) {
+      console.error('[health] قاعدة البيانات مش مقروءة:', err.message);
+      return sendJson(res, 503, { ok: false, now: nowIso() });
+    }
+    if (Date.now() - lastDbWriteErrorAt < DB_WRITE_ERROR_WINDOW_MS) {
+      return sendJson(res, 503, { ok: false, now: nowIso(), db_write_error: true });
+    }
     return sendJson(res, 200, { ok: true, now: nowIso(), today: todayCairo() });
   }
   if (!checkAuth(req, res)) return drain();
@@ -1718,6 +1738,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, mapped.status, { error: { code: mapped.code, message: mapped.message } });
     } else {
       console.error('[api]', pathname, err);
+      if (STATE_CHANGING.has(req.method)) lastDbWriteErrorAt = Date.now();
       sendJson(res, 500, { error: { code: 'internal', message: 'حصل خطأ في السيرفر.' } });
     }
   } finally {
