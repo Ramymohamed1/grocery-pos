@@ -169,6 +169,14 @@ export function confirmDialog({ title, message, confirmLabel = 'تأكيد', dan
 
 // ------------------------------------------------------------- date/time ---
 const TZ = 'Africa/Cairo';
+
+/** تاريخ النهاردة بتوقيت القاهرة بالشكل YYYY-MM-DD (مش UTC) */
+export function cairoToday(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(now);
+}
+
 const dtfDate = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' });
 const dtfTime = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false });
 

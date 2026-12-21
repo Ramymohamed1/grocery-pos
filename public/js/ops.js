@@ -4,7 +4,7 @@
 import {
   $, money, egp, qtyLabel, qtyNumber, unitLabel, parseMoney, parseQty,
   escapeHtml, toast, openModal, fmtDateTime, fmtDate, fmtTime, fmtDayKey, debounce, normalizeDigits,
-  printHtml,
+  printHtml, cairoToday,
 } from './util.js';
 import { api, cache, OfflineError, SHOP } from './api.js';
 import { state, refreshState } from './app.js';
@@ -220,7 +220,8 @@ async function closeShiftFromPanel() {
 
 // ----------------------------------------------------------------- report ---
 export function initReport() {
-  $('#reportDate').value = new Date().toISOString().slice(0, 10);
+  // تاريخ القاهرة مش UTC: بعد نص الليل كان بيفتح على تقرير امبارح
+  $('#reportDate').value = cairoToday();
   $('#reportRefresh').addEventListener('click', () => loadReport($('#reportDate').value));
   $('#reportDate').addEventListener('change', () => loadReport($('#reportDate').value));
   $('#reportPrint').addEventListener('click', () => {
@@ -231,7 +232,7 @@ export function initReport() {
 let lastReport = null;
 
 export async function loadReport(day) {
-  const date = day || $('#reportDate').value || new Date().toISOString().slice(0, 10);
+  const date = day || $('#reportDate').value || cairoToday();
   try {
     const r = await api(`/api/report/daily?date=${encodeURIComponent(date)}`);
     lastReport = r;
