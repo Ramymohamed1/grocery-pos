@@ -264,6 +264,15 @@ npm test
 - القرص الدائم على `/var/data` هو اللي بيخلي الداتا تفضل بعد النشر، والقرص في Render على الخطة المدفوعة.
 - في الإنتاج (`NODE_ENV=production`) القاعدة الفاضية بتوقف السيرفر بكود `db_empty_seed_not_allowed` بدل الزرع الصامت.
 
+`Dockerfile` مش بيحدد `POS_DB`، والسيرفر بيرفض الإقلاع من غيره، فلو هتشغّل الصورة بنفسك لازم تمرّره:
+
+```bash
+docker build -t pos .
+docker run -p 3000:3000 -v "$(pwd)/data:/app/data" \
+  -e POS_DB=/app/data/pos.db \
+  -e POS_AUTH="admin:كلمة-سر-طويلة" pos
+```
+
 ## جدول الإعدادات
 
 | المتغير | إجباري | الافتراضي | الغرض |
