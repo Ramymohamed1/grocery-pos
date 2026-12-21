@@ -40,13 +40,13 @@ export const conn = {
 };
 
 /** طلب API. يرمي OfflineError لو مفيش اتصال، و ApiError لو السيرفر رفض. */
-export async function api(path, { method = 'GET', body, timeout = 9000 } = {}) {
+export async function api(path, { method = 'GET', body, timeout = 9000, headers = null } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   try {
     const res = await fetch(path, {
       method,
-      headers: body ? { 'content-type': 'application/json' } : undefined,
+      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(headers || {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: ctrl.signal,
       cache: 'no-store',

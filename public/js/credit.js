@@ -2,7 +2,7 @@
 //  شاشة الآجل — العملاء وكشوف الحساب
 // ============================================================================
 import {
-  $, money, egp, escapeHtml, toast, openModal, fmtDateTime, fmtDate, debounce, printHtml, parseMoney,
+  $, money, egp, escapeHtml, toast, openModal, fmtDateTime, fmtDate, debounce, printHtml, parseMoney, uid,
 } from './util.js';
 import { api, cache, OfflineError, SHOP } from './api.js';
 import { state } from './app.js';
@@ -114,6 +114,8 @@ const kindLabel = (kind) => ({ credit_sale: 'بيع آجل', payment: 'دفعة'
 
 function paymentModal(customer, balance) {
   if (balance <= 0) { toast('الرصيد مسدد بالفعل', 'warn'); return; }
+  // مفتاح لكل فتحة نافذة: إعادة المحاولة بعد timeout مش بتسجّل الدفعة مرتين
+  const payKey = uid();
   openModal({
     title: `دفعة من ${customer.name_ar}`,
     body: `
@@ -148,6 +150,7 @@ function paymentModal(customer, balance) {
           const res = await api(`/api/customers/${customer.id}/payments`, {
             method: 'POST',
             body: { amount_piasters: amount, method: wrap.querySelector('#payMethod').value },
+            headers: { 'idempotency-key': payKey },
           });
           close();
           toast(`تم تسجيل دفعة ${egp(amount)}`, 'ok');
