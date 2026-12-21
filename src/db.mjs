@@ -90,8 +90,15 @@ function migrate(db) {
   db.exec('INSERT OR IGNORE INTO product_id_seq (id, next_id) SELECT 1, COALESCE(MAX(id), 0) + 1 FROM products');
 
   purgeTombstones(db);
+  purgeIdempotencyKeys(db);
   ensureNameSearch(db);
   initMeta(db);
+}
+
+/** مفاتيح idempotency أقدم من ٧ أيام مالهاش لازمة — العميل بيعيد المحاولة في دقايق */
+export function purgeIdempotencyKeys(db, days = 7) {
+  const cutoff = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
+  db.prepare('DELETE FROM idempotency_keys WHERE created_at < ?').run(cutoff);
 }
 
 export const SCHEMA_VERSION = 2;

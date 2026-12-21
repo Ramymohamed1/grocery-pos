@@ -25,9 +25,11 @@ function check(name, ok, detail = '') {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function call(method, p, body, raw) {
+  // الجسم الخام هنا JSON برضه — الهيدر لازم يوضّح كده، وإلا الرفض بيبقى 415
+  const hasBody = body != null || raw != null;
   const res = await fetch(BASE + p, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: hasBody ? { 'content-type': 'application/json' } : undefined,
     body: raw != null ? raw : body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();

@@ -6,7 +6,12 @@
 
 - **التحميل:** الردود بتتبعت بـ`cache-control: no-store`.
 - **الحماية:** لو `POS_AUTH` متظبط، كل المسارات بتحتاج Basic auth، ما عدا `GET /api/health`. الطلب من غير بيانات صحيحة بيرجع 401 مع `www-authenticate: Basic realm="POS"`.
-- **جسم الطلب:** JSON بحد أقصى ٢ ميجابايت. فوق كده 413 بكود `too_large`. جسم مش JSON بيرجع 400 بكود `bad_json`.
+- **جسم الطلب:** JSON بحد أقصى ٢ ميجابايت. فوق كده 413 بكود `too_large` على كل مسار بيقرا جسم، والاتصال مابيتقطعش. جسم JSON بايظ بيرجع 400 بكود `bad_json`.
+- **نوع المحتوى (CSRF):** أي طلب بيغيّر بيانات (`POST`/`PUT`/`PATCH`) لازم `content-type: application/json`. أي نوع تاني (نص عادي، form-urlencoded، multipart) بيرجع 415 بكود `unsupported_media_type` قبل ما يوصل للمسار. الطلبات اللي ملهاش جسم (زي `DELETE`) مش محتاجة الهيدر. الواجهة كلها بتستخدم JSON، فمفيش form posts.
+- **الأصل (CSRF):** لو الطلب جاي بـ`Origin` مش مطابق للـ`Host`، أو `Sec-Fetch-Site: cross-site`، بيرجع 403 بكود `cross_origin`. الطلبات من غير `Origin` (curl، تطبيق الموبايل، مزامنة الأوفلاين) مسموحة زي الأول.
+- **الأرقام:** كل حقل رقمي بيتطبّع على حدود الـAPI: الأرقام العربية-الهندية `٠-٩` (U+0660–0669) والفارسية/الممتدة `۰-۹` (U+06F0–06F9) بتتحول لأرقام إنجليزي، والفاصلة العشرية العربية `٫` بتتحول لنقطة. يعني `"qty_milli": "٥٠٠"` = `500`. الحقول النصية (أسماء، ملاحظات) مابتتغيّرش.
+- **idempotency:** أي طلب بيغيّر بيانات بيقبل مفتاح في `client_uuid` جوّه الجسم أو هيدر `Idempotency-Key`. نفس المفتاح على نفس المسار بيرجّع نفس الرد من غير ما يسجل صف تاني، ومعلّم بـ`deduplicated: true`. نفس المفتاح على مسار مختلف بيرجع 409 بكود `idempotency_key_reused`.
+- **محاولات الدخول:** `POS_AUTH` بتتحمي بـthrottle لكل IP ولكل بيانات اعتماد. بعد `POS_AUTH_MAX_ATTEMPTS` محاولة غلط (٥ افتراضي) بترجع 429 بكود `too_many_attempts` ومعاها `retry-after` و`retry_after_seconds`، لمدة `POS_AUTH_LOCKOUT_SECONDS` (٩٠٠ افتراضي). كلمة السر الصح مابتتقفلش بسبب محاولات حد تاني على بيانات اعتماد تانية.
 - **الأخطاء:**
 
 ```json
@@ -99,6 +104,7 @@
 `DELETE /api/products/:id` بيرجع `{ deleted, product_id, removed_at }`. لو الصنف عليه فواتير أو مرتجعات بيرجع 409 بكود `product_in_use`، والبديل تعطيله بـ`is_active: 0`.
 
 `POST /api/products/:id/adjust` بياخد `delta_milli` و`reason`، وبيرجع `{ product }`. لو التسوية هتخلي المخزون سالب بيرجع 400 بكود `negative_stock`.
+لو بعت `expected_stock_milli` (المخزون اللي شافه العميل وقت ما فتح الشاشة) والمخزون اتغير في النص، بيرجع 409 بكود `stock_changed` بدل ما يطبّق فرق مبني على قراءة قديمة. الواجهة بتبعت الحقل ده في كل تسوية.
 
 ## البيع
 
@@ -242,7 +248,35 @@
 | `overpayment` | 400 | الدفعة أكبر من رصيد العميل |
 | `check_failed` | 400 | بيانات رفضتها قيود قاعدة البيانات |
 | `snapshot_too_large` | 413 | الكتالوج أكبر من `SNAPSHOT_MAX_ROWS` |
-| `too_large` | 413 | جسم الطلب أكبر من ٢ ميجابايت |
+| `too_large` | 413 | جسم الطلب أكبر من ٢ ميجابايت (كل مسار بيقرا جسم) |
+| `unsupported_media_type` | 415 | طلب بيغيّر بيانات ونوع محتواه مش JSON |
+| `cross_origin` | 403 | الطلب جاي من أصل مختلف عن الـHost، أو `Sec-Fetch-Site: cross-site` |
+| `too_many_attempts` | 429 | محاولات Basic auth كتير — مع `retry-after` |
+| `stock_requires_adjustment` | 409 | محاولة كتابة مخزون برقم مطلق من `PUT /api/products/:id` |
+| `stock_changed` | 409 | `expected_stock_milli` في التسوية مش مطابق للمخزون الحالي |
+| `idempotency_key_reused` | 409 | نفس مفتاح الـidempotency اتستخدم على مسار تاني |
+| `duplicate_return` | 409 | نفس `client_uuid` للمرتجع اتسجل قبل كده |
+| `duplicate_serial` | 400 | نفس السيريال مكرر في نفس الفاتورة |
+| `serials_required` | 400 | صنف بسيريال وعدد السيريالات مش مطابق للكمية |
+| `inactive_product` | 400 | الصنف موقوف |
+| `unknown_product` | 400 | صنف مش موجود |
+| `unknown_customer` | 400 | عميل مش موجود |
+| `unknown_sale` | 400 | فاتورة مش موجودة (مرتجع مربوط بفاتورة) |
+| `empty_cart` | 400 | فاتورة من غير سطور |
+| `empty_return` | 400 | مرتجع من غير سطور |
+| `too_many_lines` | 400 | عدد السطور أكبر من الحد (٢٠٠ بيع / ٥٠ مرتجع) |
+| `invalid_payment_method` | 400 | طريقة دفع غير معروفة |
+| `invalid_refund_method` | 400 | طريقة استرداد غير معروفة |
+| `invalid_unit` | 400 | وحدة الصنف مش `piece` ولا `kilo` |
+| `invalid_method` | 400 | طريقة تحصيل غير معروفة |
+| `invalid_date` | 400 | تاريخ مش بالشكل `YYYY-MM-DD` أو مش موجود في التقويم |
+| `invalid_path` | 400 | ترميز `%` بايظ في المسار |
+| `bad_request_target` | 400 | `Host` أو عنوان الطلب غير صالح |
+| `discount_too_big` | 400 | الخصم أكبر من قيمة السطر |
+| `tendered_too_low` | 400 | المستلم أقل من الإجمالي |
+| `validation` | 400 | قيمة كويري غير صحيحة (زي `page` مش رقم) |
+| `db_busy` | 503 | قاعدة البيانات مشغولة — قابل لإعادة المحاولة |
+| `method_not_allowed` | 405 | الميثود مش مدعومة على المسار ده |
 | `not_found` | 404 أو 405 | مسار مش موجود، أو ميثود غلط |
 | `internal` | 500 | خطأ غير متوقع في السيرفر |
 

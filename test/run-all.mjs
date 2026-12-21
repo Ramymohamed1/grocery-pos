@@ -1,8 +1,11 @@
 // ============================================================================
-//  npm test — بيشغّل السويتين على قاعدة مؤقتة من غير أي إعداد يدوي.
-//  ١) test/verify.mjs     (الشكل القديم — 61 فحص)
-//  ٢) test/verify-v2.mjs  (v2 — snapshot/دلتا/بحث/صفحات/رفض الإقلاع)
-//  ٣) test/verify-qa-fixes.mjs (إصلاحات مراجعة QA: ترميز بايظ، 413، مرتجع idempotent، مخزون)
+//  npm test — بيشغّل السويتات على قاعدة مؤقتة من غير أي إعداد يدوي.
+//  ١) test/verify.mjs           (الشكل القديم — 61 فحص)
+//  ٢) test/verify-v2.mjs        (v2 — snapshot/دلتا/بحث/صفحات/رفض الإقلاع)
+//  ٣) test/verify-qa-fixes.mjs  (إصلاحات مراجعة QA الأولى)
+//  ٤) test/verify-hardening.mjs (تصلّيب: أرقام عربية، CSRF، throttle، 413، idempotency)
+//  ٥) test/fuzz-paths.mjs       (فَز المسارات — لازم كل الردود 2xx/4xx)
+//  ٦) test/check-docs.mjs       (تطابق التوثيق مع الكود — مفيش سيرفر)
 // ============================================================================
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -60,10 +63,17 @@ const v2 = await run(process.execPath, ['--no-warnings', 'test/verify-v2.mjs']);
 process.stdout.write(v2.out);
 const qa = await run(process.execPath, ['--no-warnings', 'test/verify-qa-fixes.mjs']);
 process.stdout.write(qa.out);
+const hardening = await run(process.execPath, ['--no-warnings', 'test/verify-hardening.mjs']);
+process.stdout.write(hardening.out);
+const fuzz = await run(process.execPath, ['--no-warnings', 'test/fuzz-paths.mjs']);
+process.stdout.write(fuzz.out);
+const docs = await run(process.execPath, ['--no-warnings', 'test/check-docs.mjs']);
+process.stdout.write(docs.out);
 
 server.kill('SIGTERM');
 await sleep(200);
 
-const ok = legacy.code === 0 && v2.code === 0 && qa.code === 0;
-console.log(ok ? '\n✅ السويتين نجحوا\n' : '\n❌ فيه فحوصات فشلت\n');
+const ok = legacy.code === 0 && v2.code === 0 && qa.code === 0
+  && hardening.code === 0 && fuzz.code === 0 && docs.code === 0;
+console.log(ok ? '\n✅ كل السويتات نجحت\n' : '\n❌ فيه فحوصات فشلت\n');
 process.exit(ok ? 0 : 1);

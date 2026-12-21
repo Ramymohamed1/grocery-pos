@@ -591,7 +591,7 @@ function productModal(product) {
             if (delta !== 0) {
               await api(`/api/products/${p.id}/adjust`, {
                 method: 'POST',
-                body: { delta_milli: delta, reason: 'تعديل يدوي من شاشة الأصناف', actor: state.cashier },
+                body: { delta_milli: delta, reason: 'تعديل يدوي من شاشة الأصناف', actor: state.cashier, expected_stock_milli: p.stock_milli },
               });
             }
           }
@@ -633,7 +633,7 @@ function adjustModal(p) {
         try {
           await api(`/api/products/${p.id}/adjust`, {
             method: 'POST',
-            body: { delta_milli: newQty - p.stock_milli, reason },
+            body: { delta_milli: newQty - p.stock_milli, reason, expected_stock_milli: p.stock_milli },
           });
           close();
           toast('تم حفظ التسوية', 'ok');

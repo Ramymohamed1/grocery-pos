@@ -74,6 +74,18 @@ CREATE TABLE IF NOT EXISTS product_tombstones (
 );
 CREATE INDEX IF NOT EXISTS product_tombstones_removed_idx ON product_tombstones (removed_at);
 
+-- مفاتيح الـidempotency: نفس المفتاح على نفس المسار يرجّع نفس الرد، مرة واحدة بس.
+-- المفتاح هو client_uuid في الجسم أو هيدر Idempotency-Key.
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  key         TEXT PRIMARY KEY,
+  method      TEXT NOT NULL,
+  path        TEXT NOT NULL,
+  status      INTEGER NOT NULL,
+  response    TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idempotency_keys_created_idx ON idempotency_keys (created_at);
+
 -- أسعار حسب الوزن (العطارة): من كمية كذا، سعر الكيلو كذا
 CREATE TABLE IF NOT EXISTS product_tiers (
   id                  INTEGER PRIMARY KEY,

@@ -6,13 +6,14 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { openDb, tx, all, get, run, nextProductId, reserveDeletedProductId, ensureNameSearch,
          registerBoot, metaState, SCHEMA_VERSION } from './db.mjs';
 import { nowIso, cairoDayRange, todayCairo, fmtCairo, TZ } from './time.mjs';
 import { seedIfEmpty } from './seed.mjs';
-import { normalize_ar, searchTokens, NORMALIZER_VERSION } from './normalize.mjs';
+import { normalize_ar, searchTokens, NORMALIZER_VERSION, toAsciiDigits, toAsciiNumber } from './normalize.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -21,6 +22,14 @@ const DB_FILE = process.env.POS_DB || path.join(ROOT, 'data', 'pos.db');
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const AUTH = process.env.POS_AUTH || ''; // "user:pass" to require Basic auth
+// حد المحاولات الفاشلة ومدّة القفل — قيم قابلة للتظبيط عشان الاختبارات والطوارئ
+const AUTH_MAX_ATTEMPTS = Math.max(1, Number(process.env.POS_AUTH_MAX_ATTEMPTS || 5) || 5);
+const AUTH_LOCKOUT_SECONDS = Math.max(1, Number(process.env.POS_AUTH_LOCKOUT_SECONDS || 900) || 900);
+const AUTH_LOCKOUT_MS = AUTH_LOCKOUT_SECONDS * 1000;
+// حد جسم الطلب: ٢ ميجابايت، وفوقه 413 بكود too_large على كل مسار بيقرا body
+const BODY_LIMIT = 2 * 1024 * 1024;
+// الميثودات اللي بتغيّر حالة — عليها فحص CSRF وidempotency
+const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 // --- الإقلاع: فحص المسار والماونت، منع الزرع الصامت، وتسجيل الـmeta ---------
 const DATA_DIR = process.env.POS_DATA_DIR || '/var/data';
@@ -135,9 +144,16 @@ class ApiError extends Error {
 }
 const bad = (code, message) => new ApiError(400, code, message);
 
+/**
+ * الحقول الرقمية بتتطبّع على حدود الـAPI: "٥٠٠" و"۵۰۰" بيبقوا 500،
+ * بدل ما يترفضوا بـ400. نفس سلوك تطبيق الأسنان.
+ */
 function needInt(value, field, { min = null, max = null } = {}) {
   let n = value;
-  if (typeof n === 'string' && n.trim() !== '') n = Number(n);
+  if (typeof n === 'string') {
+    const normalized = toAsciiNumber(n).trim();
+    if (normalized !== '') n = Number(normalized);
+  }
   if (typeof n !== 'number' || !Number.isFinite(n) || !Number.isInteger(n)) {
     throw bad('invalid_' + field, `قيمة غير صحيحة في الحقل: ${field}`);
   }
@@ -148,15 +164,16 @@ function needInt(value, field, { min = null, max = null } = {}) {
 
 /** بوليان صريح: "false" النصية مكانتش تتحوّل لـ1 بالغلط */
 function needBool(value, field) {
-  if (value === true || value === 1 || value === '1' || value === 'true') return 1;
-  if (value === false || value === 0 || value === '0' || value === 'false') return 0;
+  const v = typeof value === 'string' ? toAsciiNumber(value).trim() : value;
+  if (v === true || v === 1 || v === '1' || v === 'true') return 1;
+  if (v === false || v === 0 || v === '0' || v === 'false') return 0;
   throw bad('invalid_' + field, `قيمة غير صحيحة في الحقل: ${field}`);
 }
 
 /** تاريخ يوم بصيغة YYYY-MM-DD وبس — "notadate" و2026-13-45 كانوا بيوصلوا للـDate ويرموا 500 */
 function needDate(value) {
   if (value == null || String(value).trim() === '') return null;
-  const s = String(value).trim();
+  const s = toAsciiNumber(String(value)).trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw bad('invalid_date', 'التاريخ لازم يكون بالشكل YYYY-MM-DD.');
   const [y, m, d] = s.split('-').map(Number);
   const t = new Date(Date.UTC(y, m - 1, d));
@@ -781,7 +798,7 @@ const SNAPSHOT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 /** snapshot=1 — كتالوج كامل أول مرة، وبعده دلتا بـupdated_since */
 function productsSnapshot(query) {
   const now = nowIso();
-  const raw = (query.get('updated_since') || '').trim();
+  const raw = toAsciiNumber((query.get('updated_since') || '')).trim();
   let full = true;
   let sinceMs = 0;
   if (raw) {
@@ -828,7 +845,7 @@ function productsPage(query) {
   const intParam = (name, fallback, min, max) => {
     const raw = query.get(name);
     if (raw == null || raw === '') return fallback;
-    const n = Number(raw);
+    const n = Number(toAsciiNumber(raw).trim());
     if (!Number.isFinite(n) || !Number.isInteger(n)) {
       throw new ApiError(400, 'validation', `قيمة غير صحيحة في الحقل: ${name}`);
     }
@@ -893,7 +910,7 @@ route('GET', '/api/products', ({ query }) => {
   const params = [];
   if (!includeInactive) where.push('is_active = 1');
   if (q) { where.push('(name_ar LIKE ? OR barcode LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
-  const limit = Math.min(Number(query.get('limit') || 500), 2000);
+  const limit = Math.min(Number(toAsciiNumber(query.get('limit') || '500')) || 500, 2000);
   const rows = all(db, `SELECT * FROM products ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
                          ORDER BY is_active DESC, name_ar LIMIT ${limit}`, ...params);
   attachTiers(rows);
@@ -1049,6 +1066,15 @@ route('POST', '/api/products/:id/adjust', ({ params, body }) => {
   if (!p) throw new ApiError(404, 'not_found', 'الصنف غير موجود.');
   const delta = needInt(body.delta_milli, 'delta_milli');
   const reason = needText(body.reason, 'reason', { max: 200 });
+  // قراءة قديمة؟ العميل بيبعت المخزون اللي شافه وقت ما فتح الشاشة — لو اتغير
+  // في النص (بيع في تاب تاني) بنرفض بدل ما نطبّق فرق مبني على رقم بايت.
+  if (body.expected_stock_milli != null) {
+    const expected = needInt(body.expected_stock_milli, 'expected_stock_milli', { min: 0 });
+    if (expected !== p.stock_milli) {
+      throw new ApiError(409, 'stock_changed',
+        `المخزون اتغير من ${expected / 1000} لـ${p.stock_milli / 1000} بعد ما فتحت الشاشة. راجع العدّ وحاول تاني.`);
+    }
+  }
   if (p.stock_milli + delta < 0) throw bad('negative_stock', 'التسوية هتخلي المخزون بالسالب.');
   return tx(db, () => {
     run(db, 'INSERT INTO stock_adjustments (product_id, created_at, delta_milli, reason, actor) VALUES (?,?,?,?,?)',
@@ -1062,7 +1088,8 @@ route('POST', '/api/products/:id/adjust', ({ params, body }) => {
 route('POST', '/api/sales', ({ body }) => createSale(body));
 
 route('GET', '/api/sales', ({ query }) => {
-  const range = cairoDayRange(query.get('date') || todayCairo());
+  // التاريخ لازم يتفحص هنا كمان — قيمة بايظة كانت بتوصل لـcairoDayRange وترمي 500
+  const range = cairoDayRange(needDate(query.get('date')) || todayCairo());
   const rows = all(db, `SELECT s.id, s.created_at, s.payment_method, s.total_piasters, s.synced_offline,
                                c.name_ar AS customer_name,
                                (SELECT COUNT(*) FROM sale_lines WHERE sale_id = s.id) AS item_count
@@ -1111,8 +1138,14 @@ function invoiceStatus(totalPiasters, returnedPiasters) {
 route('GET', '/api/invoices', ({ query }) => {
   const range = invoiceRange(query.get('range') || 'today');
   const q = (query.get('q') || '').trim();
-  const page = Math.max(1, Number(query.get('page') || 1) || 1);
-  const perPage = Math.min(100, Math.max(5, Number(query.get('per_page') || 20) || 20));
+  // أرقام الكويري هنا مش بتترفض لو بايظة (توافق خلفي)، بس لازم تفضل منتهية:
+  // Number('1e999') = Infinity و LIMIT Infinity بيرمي 500
+  const finite = (raw, fallback) => {
+    const n = Number(toAsciiNumber(String(raw == null ? '' : raw)).trim());
+    return Number.isFinite(n) ? Math.floor(n) : fallback;
+  };
+  const page = Math.max(1, finite(query.get('page'), 1));
+  const perPage = Math.min(100, Math.max(5, finite(query.get('per_page'), 20)));
 
   const filters = ['s.created_at >= ?', 's.created_at < ?'];
   const params = [range.start, range.end];
@@ -1164,7 +1197,8 @@ route('GET', '/api/invoices/:id', ({ params }) => {
 route('POST', '/api/returns', ({ body }) => ({ return: createReturn(body) }));
 
 route('GET', '/api/returns', ({ query }) => {
-  const range = cairoDayRange(query.get('date') || todayCairo());
+  // التاريخ لازم يتفحص هنا كمان — قيمة بايظة كانت بتوصل لـcairoDayRange وترمي 500
+  const range = cairoDayRange(needDate(query.get('date')) || todayCairo());
   const rows = all(db, `SELECT r.*, c.name_ar AS customer_name,
                                (SELECT COUNT(*) FROM return_lines WHERE return_id = r.id) AS item_count
                           FROM returns r LEFT JOIN customers c ON c.id = r.customer_id
@@ -1308,7 +1342,7 @@ route('PUT', '/api/settings', ({ body }) => {
 });
 
 route('GET', '/api/price-history', ({ query }) => {
-  const pid = query.get('product_id');
+  const pid = query.get('product_id') ? needInt(query.get('product_id'), 'product_id', { min: 1 }) : null;
   const rows = pid
     ? all(db, `SELECT h.*, p.name_ar FROM price_history h JOIN products p ON p.id = h.product_id
                 WHERE h.product_id = ? ORDER BY h.changed_at DESC LIMIT 200`, Number(pid))
@@ -1341,12 +1375,10 @@ function readBody(req) {
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (tooBig) {
-        // بنرمي الباقي بدل ما نقطع الاتصال، وإلا العميل بيشوف ECONNRESET مش 413
-        if (size > 8 * 1024 * 1024) { req.destroy(); return; }
-        return;
-      }
-      if (size > 2 * 1024 * 1024) { tooBig = true; chunks.length = 0; return; }
+      // فوق الحد: بنبطل نخزّن، بس بنفضل نسحب الباقي لحد الآخر. لو قطعنا
+      // الاتصال العميل بيشوف ECONNRESET مش 413 (ده اللي كان بيحصل فوق ٨ ميجا).
+      if (tooBig) return;
+      if (size > BODY_LIMIT) { tooBig = true; chunks.length = 0; return; }
       chunks.push(c);
     });
     req.on('end', () => {
@@ -1369,16 +1401,130 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
+// ---------------------------------------------------------------------------
+// CSRF: كل طلب بيغيّر حالة لازم يكون JSON، وميكونش جاي من أصل تاني
+// ---------------------------------------------------------------------------
+function hasBody(req) {
+  if (req.headers['transfer-encoding'] != null) return true;
+  return Number(req.headers['content-length'] || 0) > 0;
+}
+
+/** content-type لازم application/json — form post أو text/plain مرفوض 415 */
+function assertJsonRequest(req) {
+  if (!hasBody(req)) return;
+  const ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (ct === 'application/json' || ct.endsWith('+json')) return;
+  throw new ApiError(415, 'unsupported_media_type',
+    'الطلبات اللي بتغيّر بيانات لازم تكون content-type: application/json.');
+}
+
+/** الأصل لازم يطابق الـHost — أي Origin تاني (أو cross-site) يترفض 403 */
+function assertSameOrigin(req) {
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (site === 'cross-site') {
+    throw new ApiError(403, 'cross_origin', 'الطلب جاي من موقع تاني — مرفوض.');
+  }
+  const origin = req.headers.origin;
+  if (origin == null) return;                       // curl أو تطبيق مش متصفح
+  const host = String(req.headers.host || '').toLowerCase();
+  let originHost = '';
+  try { originHost = new URL(String(origin)).host.toLowerCase(); } catch { originHost = ''; }
+  if (!host || !originHost || originHost !== host) {
+    throw new ApiError(403, 'cross_origin', 'الطلب جاي من أصل مختلف عن السيرفر — مرفوض.');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Basic auth + throttle (لكل IP ولكل بيانات اعتماد)
+// ---------------------------------------------------------------------------
+const authBuckets = new Map();   // key -> { count, firstAt, lockedUntil }
+
+function clientIp(req) {
+  const raw = String((req.socket && req.socket.remoteAddress) || '');
+  return raw.replace(/^::ffff:/, '') || 'unknown';
+}
+
+function authDigest(value) {
+  return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 32);
+}
+
+function lockRemaining(key, now) {
+  const b = authBuckets.get(key);
+  if (!b || !b.lockedUntil) return 0;
+  return b.lockedUntil > now ? b.lockedUntil - now : 0;
+}
+
+function noteAuthFailure(key, now) {
+  const b = authBuckets.get(key);
+  if (!b || now - b.firstAt > AUTH_LOCKOUT_MS) {
+    authBuckets.set(key, { count: 1, firstAt: now, lockedUntil: 0 });
+  } else {
+    b.count += 1;
+    if (b.count >= AUTH_MAX_ATTEMPTS) b.lockedUntil = now + AUTH_LOCKOUT_MS;
+  }
+  if (authBuckets.size > 5000) {
+    for (const [k, v] of authBuckets) {
+      const stale = (v.lockedUntil ? v.lockedUntil : v.firstAt) + AUTH_LOCKOUT_MS < now;
+      if (stale) authBuckets.delete(k);
+    }
+  }
+}
+
+function clearAuthBucket(key) {
+  authBuckets.delete(key);
+}
+
+function tooManyAttempts(res, ms) {
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
+  const body = JSON.stringify({ error: {
+    code: 'too_many_attempts',
+    message: `محاولات دخول كتير. جرّب تاني بعد ${seconds} ثانية.`,
+    retry_after_seconds: seconds,
+  } });
+  res.writeHead(429, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'retry-after': String(seconds),
+    'cache-control': 'no-store',
+  });
+  res.end(body);
+}
+
 function checkAuth(req, res) {
   if (!AUTH) return true;
   const header = req.headers.authorization || '';
-  if (header.startsWith('Basic ')) {
-    const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
-    if (decoded === AUTH) return true;
+  const now = Date.now();
+  const ipKey = 'ip:' + clientIp(req);
+  const credKey = 'cred:' + ipKey + ':' + authDigest(header);
+
+  // قفل بيانات الاعتماد دي بالذات (نفس الـIP ونفس الهيدر)
+  const credLock = lockRemaining(credKey, now);
+  if (credLock) { tooManyAttempts(res, credLock); return false; }
+
+  let presented = '';
+  if (header.startsWith('Basic ')) presented = Buffer.from(header.slice(6), 'base64').toString('utf8');
+  const ok = presented !== '' && authDigest(presented) === authDigest(AUTH);
+
+  if (ok) {
+    // كلمة سر صح مش بتتقفل بسبب محاولات حد تاني على بيانات اعتماد تانية.
+    // بنفك قفل بيانات الاعتماد دي بس — قفل الـIP بيفضل شغّال عشان المحاولات
+    // الغلط من نفس العنوان تفضل مبطّلة.
+    clearAuthBucket(credKey);
+    return true;
   }
+
+  const ipLock = lockRemaining(ipKey, now);
+  if (ipLock) { tooManyAttempts(res, ipLock); return false; }
+
+  noteAuthFailure(ipKey, now);
+  noteAuthFailure(credKey, now);
   res.writeHead(401, { 'www-authenticate': 'Basic realm="POS"', 'content-type': 'text/plain; charset=utf-8' });
   res.end('مطلوب تسجيل الدخول');
   return false;
+}
+
+function hasTraversalSegment(p) {
+  return String(p).split(/[/\\]/).some((seg) => /^(\.|%2e){2}$/i.test(seg));
 }
 
 function serveStatic(req, res, pathname) {
@@ -1391,36 +1537,115 @@ function serveStatic(req, res, pathname) {
     return;
   }
   if (rel === '/' || rel === '') rel = '/index.html';
+  // null byte في المسار: fs.stat بيرمي ERR_INVALID_ARG_VALUE من غير try → العملية كلها كانت بتقع
+  if (rel.includes('\0')) {
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.end('مسار غير صالح');
+    return;
+  }
+  // أي محاولة خروج من public/ بترجع 403 صريحة بدل ما تخدم index.html
+  if (hasTraversalSegment(rel) || hasTraversalSegment(String(req.url || '').split('?')[0])) {
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.end('forbidden');
+    return;
+  }
   const file = path.join(PUBLIC_DIR, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
   if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403).end('forbidden'); return; }
-  fs.stat(file, (err, st) => {
-    if (err || !st.isFile()) {
-      // single-page app: unknown paths fall back to the shell
-      if (!path.extname(rel)) return serveStatic(req, res, '/index.html');
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('غير موجود');
-      return;
+  try {
+    fs.stat(file, (err, st) => {
+      if (err || !st.isFile()) {
+        // single-page app: unknown paths fall back to the shell
+        if (!path.extname(rel)) return serveStatic(req, res, '/index.html');
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('غير موجود');
+        return;
+      }
+      const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', 'content-length': st.size });
+      fs.createReadStream(file).pipe(res);
+    });
+  } catch {
+    // مسار مش صالح لـfs (مثلاً null byte) — 400 بدل ما العملية تقع
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.end('مسار غير صالح');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// idempotency: نفس المفتاح (client_uuid أو Idempotency-Key) → نفس الرد، صف واحد
+// ---------------------------------------------------------------------------
+function idempotencyKey(req, body) {
+  const fromBody = body && typeof body === 'object' && body.client_uuid != null
+    ? String(body.client_uuid).trim().slice(0, 100) : '';
+  const fromHeader = String(req.headers['idempotency-key'] || '').trim().slice(0, 100);
+  return fromBody || fromHeader || null;
+}
+
+/**
+ * الـhandler كله بيتنفّذ متزامن (node:sqlite sync)، فمفيش نقطة await بين
+ * قراءة المفتاح وكتابته — طلبين متوازيين بيتنفّذوا واحد ورا التاني.
+ */
+function runIdempotent(req, method, pathname, body, handler) {
+  const key = idempotencyKey(req, body);
+  if (!key) return handler();
+  const prior = get(db, 'SELECT method, path, response FROM idempotency_keys WHERE key = ?', key);
+  if (prior) {
+    if (prior.method !== method || prior.path !== pathname) {
+      throw new ApiError(409, 'idempotency_key_reused', 'المفتاح ده اتستخدم قبل كده على مسار تاني.');
     }
-    const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
-    res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', 'content-length': st.size });
-    fs.createReadStream(file).pipe(res);
-  });
+    let stored = null;
+    try { stored = JSON.parse(prior.response); } catch { stored = null; }
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+      // نفس شكل الرد الأصلي، بس متعلّم إنه إعادة (زي ما بيعمل البيع والمرتجع من جوّه)
+      stored.deduplicated = true;
+      for (const k of ['sale', 'return']) {
+        if (stored[k] && typeof stored[k] === 'object') stored[k].deduplicated = true;
+      }
+    }
+    return stored;
+  }
+  const out = handler();
+  run(db, `INSERT OR IGNORE INTO idempotency_keys (key, method, path, status, response, created_at)
+           VALUES (?,?,?,?,?,?)`, key, method, pathname, 200, JSON.stringify(out), nowIso());
+  return out;
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  let bodyRead = false;
+  // أي body مش مقروء بيتسحب في الآخر — عشان العميل يشوف الرد بدل ECONNRESET
+  const drain = () => { if (!bodyRead) req.resume(); };
+
+  let url;
+  try {
+    url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  } catch {
+    // Host هيدر بايظ كان بيوقّع العملية كلها هنا (TypeError: Invalid URL)
+    drain();
+    return sendJson(res, 400, { error: { code: 'bad_request_target', message: 'عنوان الطلب غير صالح.' } });
+  }
   const pathname = url.pathname;
 
   if (!pathname.startsWith('/api/')) {
-    if (!checkAuth(req, res)) return;
+    if (!checkAuth(req, res)) return drain();
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      drain();
+      res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8', allow: 'GET, HEAD' }).end('الطريقة دي مش مدعومة');
+      return;
+    }
     return serveStatic(req, res, pathname);
   }
   if (pathname === '/api/health') {
     // عام بقصد: بيفحص إن السيرفر عايش، ومش بيكشف أي داتا
+    drain();
     return sendJson(res, 200, { ok: true, now: nowIso(), today: todayCairo() });
   }
-  if (!checkAuth(req, res)) return;
+  if (!checkAuth(req, res)) return drain();
 
   try {
+    if (STATE_CHANGING.has(req.method)) {
+      // CSRF: JSON بس، ومن نفس الأصل
+      assertJsonRequest(req);
+      assertSameOrigin(req);
+    }
     let matched = null;
     for (const r of routes) {
       if (r.method !== req.method) continue;
@@ -1435,12 +1660,19 @@ const server = http.createServer(async (req, res) => {
     }
     const params = {};
     matched.route.keys.forEach((k, i) => {
-      try { params[k] = decodeURIComponent(matched.m[i + 1]); }
+      try { params[k] = toAsciiDigits(decodeURIComponent(matched.m[i + 1])); }
       catch { throw new ApiError(400, 'invalid_path', 'المسار فيه ترميز غير صالح.'); }
     });
-    const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};
-    const result = await matched.route.handler({ params, query: url.searchParams, body, req });
-    sendJson(res, 200, result);
+    let body = {};
+    if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
+      bodyRead = true;
+      body = await readBody(req);
+    }
+    const callHandler = () => matched.route.handler({ params, query: url.searchParams, body, req });
+    const result = STATE_CHANGING.has(req.method)
+      ? runIdempotent(req, req.method, pathname, body, callHandler)
+      : await callHandler();
+    sendJson(res, 200, await result);
   } catch (err) {
     const mapped = mapSqliteError(err);
     if (mapped instanceof ApiError) {
@@ -1449,6 +1681,8 @@ const server = http.createServer(async (req, res) => {
       console.error('[api]', pathname, err);
       sendJson(res, 500, { error: { code: 'internal', message: 'حصل خطأ في السيرفر.' } });
     }
+  } finally {
+    drain();
   }
 });
 
