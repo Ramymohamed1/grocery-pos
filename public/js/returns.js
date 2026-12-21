@@ -3,7 +3,7 @@
 // ============================================================================
 import {
   $, money, egp, qtyLabel, qtyNumber, unitLabel, parseQty, escapeHtml,
-  toast, openModal, fmtTime, debounce, normalizeDigits,
+  toast, openModal, fmtTime, debounce, normalizeDigits, uid,
 } from './util.js';
 import { api, cache, OfflineError } from './api.js';
 import { state, setView } from './app.js';
@@ -11,6 +11,7 @@ import { state, setView } from './app.js';
 const draft = [];
 let selected = null;
 let draftSaleId = null; // الفاتورة اللي المرتجع بيتم عليها (لو اتعمل من شاشة الفواتير)
+let draftUuid = null;   // مفتاح ثابت للمرتجع الحالي: إعادة المحاولة مش بتخصم مرتين
 
 function maxReturnable(productId) {
   return api(`/api/products/${productId}/returnable`).catch(() => null);
@@ -158,6 +159,7 @@ function addLine() {
     reason,
     total_piasters: Math.round(product.sale_price_piasters * qty / 1000),
   });
+  if (!draftUuid) draftUuid = uid();
   $('#returnForm').hidden = true;
   selected = null;
   renderDraft();
@@ -199,6 +201,7 @@ async function submitReturn() {
         refund_method: method,
         customer_id: customerId,
         sale_id: draftSaleId || undefined,
+        client_uuid: draftUuid || undefined,
         lines: draft.map((d) => ({
           product_id: d.product.id,
           qty_milli: d.qty_milli,
@@ -209,6 +212,7 @@ async function submitReturn() {
     const total = res.return.total_piasters;
     draft.length = 0;
     draftSaleId = null;
+    draftUuid = null;
     renderDraft();
     toast(`تم تسجيل المرتجع — ${egp(total)} رجعت للمخزون`, 'ok', 3600);
     await refreshTodayReturns();
