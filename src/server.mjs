@@ -1514,6 +1514,17 @@ function tooManyAttempts(res, ms) {
   res.end(body);
 }
 
+/** 401 + التحدي. من غير التحدي المتصفح مش بيعرف يبعت بيانات الاعتماد. */
+function challenge(res) {
+  res.writeHead(401, {
+    'www-authenticate': 'Basic realm="POS"',
+    'content-type': 'text/plain; charset=utf-8',
+    'cache-control': 'no-store',
+    ...SECURITY_HEADERS,
+  });
+  res.end('مطلوب تسجيل الدخول');
+}
+
 function checkAuth(req, res) {
   if (!AUTH) return true;
   const header = req.headers.authorization || '';
@@ -1521,29 +1532,30 @@ function checkAuth(req, res) {
   const ipKey = 'ip:' + clientIp(req);
   const credKey = 'cred:' + ipKey + ':' + authDigest(header);
 
-  // قفل بيانات الاعتماد دي بالذات (نفس الـIP ونفس الهيدر)
-  const credLock = lockRemaining(credKey, now);
-  if (credLock) { tooManyAttempts(res, credLock); return false; }
-
   let presented = '';
   if (header.startsWith('Basic ')) presented = Buffer.from(header.slice(6), 'base64').toString('utf8');
-  const ok = presented !== '' && authDigest(presented) === authDigest(AUTH);
 
-  if (ok) {
-    // كلمة سر صح مش بتتقفل بسبب محاولات حد تاني على بيانات اعتماد تانية.
-    // بنفك قفل بيانات الاعتماد دي بس — قفل الـIP بيفضل شغّال عشان المحاولات
-    // الغلط من نفس العنوان تفضل مبطّلة.
+  // كلمة سر صح بتعدي دايماً — حتى لو الـIP مقفول بمحاولات حد تاني
+  if (presented !== '' && authDigest(presented) === authDigest(AUTH)) {
     clearAuthBucket(credKey);
     return true;
   }
 
+  // طلب من غير بيانات اعتماد خالص (متصفح لسه بيفتح، manifest، favicon):
+  // بنرد بالتحدي ومش بنحسبه محاولة فاشلة ومش بنرد 429. قبل كده كل فتح صفحة
+  // كان بيتحسب محاولتين فاشلتين، وبعد كام فتحة الـIP بيتقفل والمتصفح الجديد
+  // بياخد 429 بدل التحدي — يعني مفيش طريقة يسجّل دخول أصلاً.
+  if (presented === '') { challenge(res); return false; }
+
+  // من هنا: بيانات اعتماد متقدمة وغلط
+  const credLock = lockRemaining(credKey, now);
+  if (credLock) { tooManyAttempts(res, credLock); return false; }
   const ipLock = lockRemaining(ipKey, now);
   if (ipLock) { tooManyAttempts(res, ipLock); return false; }
 
   noteAuthFailure(ipKey, now);
   noteAuthFailure(credKey, now);
-  res.writeHead(401, { 'www-authenticate': 'Basic realm="POS"', 'content-type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
-  res.end('مطلوب تسجيل الدخول');
+  challenge(res);
   return false;
 }
 
