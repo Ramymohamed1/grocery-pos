@@ -1368,6 +1368,28 @@ const MIME = {
   '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
 };
 
+// رؤوس أمان على كل رد. الـCSP بيسمح بالـinline الموجود في index.html
+// (سكربت الثيم + الـSVG sprite) وبيمنع أي أصل برّه السيرفر والتأطير والأوبجكت.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy': CSP,
+};
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -1397,6 +1419,7 @@ function sendJson(res, status, payload) {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(body),
     'cache-control': 'no-store',
+    ...SECURITY_HEADERS,
   });
   res.end(body);
 }
@@ -1486,6 +1509,7 @@ function tooManyAttempts(res, ms) {
     'content-length': Buffer.byteLength(body),
     'retry-after': String(seconds),
     'cache-control': 'no-store',
+    ...SECURITY_HEADERS,
   });
   res.end(body);
 }
@@ -1518,7 +1542,7 @@ function checkAuth(req, res) {
 
   noteAuthFailure(ipKey, now);
   noteAuthFailure(credKey, now);
-  res.writeHead(401, { 'www-authenticate': 'Basic realm="POS"', 'content-type': 'text/plain; charset=utf-8' });
+  res.writeHead(401, { 'www-authenticate': 'Basic realm="POS"', 'content-type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
   res.end('مطلوب تسجيل الدخول');
   return false;
 }
@@ -1532,40 +1556,40 @@ function serveStatic(req, res, pathname) {
   let rel;
   try { rel = decodeURIComponent(pathname); }
   catch {
-    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS });
     res.end('مسار غير صالح');
     return;
   }
   if (rel === '/' || rel === '') rel = '/index.html';
   // null byte في المسار: fs.stat بيرمي ERR_INVALID_ARG_VALUE من غير try → العملية كلها كانت بتقع
   if (rel.includes('\0')) {
-    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS });
     res.end('مسار غير صالح');
     return;
   }
   // أي محاولة خروج من public/ بترجع 403 صريحة بدل ما تخدم index.html
   if (hasTraversalSegment(rel) || hasTraversalSegment(String(req.url || '').split('?')[0])) {
-    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS });
     res.end('forbidden');
     return;
   }
   const file = path.join(PUBLIC_DIR, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
-  if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403).end('forbidden'); return; }
+  if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403, SECURITY_HEADERS).end('forbidden'); return; }
   try {
     fs.stat(file, (err, st) => {
       if (err || !st.isFile()) {
         // single-page app: unknown paths fall back to the shell
         if (!path.extname(rel)) return serveStatic(req, res, '/index.html');
-        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('غير موجود');
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS }).end('غير موجود');
         return;
       }
       const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', 'content-length': st.size });
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', 'content-length': st.size, ...SECURITY_HEADERS });
       fs.createReadStream(file).pipe(res);
     });
   } catch {
     // مسار مش صالح لـfs (مثلاً null byte) — 400 بدل ما العملية تقع
-    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS });
     res.end('مسار غير صالح');
   }
 }
@@ -1628,7 +1652,7 @@ const server = http.createServer(async (req, res) => {
     if (!checkAuth(req, res)) return drain();
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       drain();
-      res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8', allow: 'GET, HEAD' }).end('الطريقة دي مش مدعومة');
+      res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8', allow: 'GET, HEAD', ...SECURITY_HEADERS }).end('الطريقة دي مش مدعومة');
       return;
     }
     return serveStatic(req, res, pathname);
