@@ -77,7 +77,7 @@ node -e "const{DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('/v
 | --- | --- | --- |
 | `POS_DB` | `/var/data/pos.db` | ملف الداتابيز على القرص الدائم |
 | `POS_AUTH` | `user:pass` | حماية الموقع بـBasic auth (مش في الريبو) |
-| `TZ` | `Africa/Cairo` | توقيت الوردية والتقارير |
+| `TZ` | `Africa/Cairo` | **مش بيقراه الكود.** حدود اليوم والوردية والتقارير مثبتة على `Africa/Cairo` في `src/time.mjs`؛ لو محتاج توقيت تاني غيّره من هناك |
 | `SNAPSHOT_MAX_ROWS` | `20000` (افتراضي) | سقف ردّ الـsnapshot؛ فوقه 413 وكود `snapshot_too_large` |
 | `NODE_ENV` | `production` | بيقفل الزرع التلقائي وبيفشل بصوت عالي لو القاعدة فاضية |
 | `POS_DATA_DIR` | `/var/data` (افتراضي) | مسار القرص الدائم اللي بيتقارن بيه `POS_DB` في اللوج |
