@@ -1661,7 +1661,10 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   if (!pathname.startsWith('/api/')) {
-    if (!checkAuth(req, res)) return drain();
+    // المتصفح بيجيب الـmanifest لوحده من غير بيانات اعتماد، فلو كان ورا auth
+    // الـPWA مش بتتركب وكل فتح صفحة بيولّد 401 زيادة. الملف ده مفيهوش أي داتا.
+    const isPublicFile = pathname === '/manifest.webmanifest';
+    if (!isPublicFile && !checkAuth(req, res)) return drain();
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       drain();
       res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8', allow: 'GET, HEAD', ...SECURITY_HEADERS }).end('الطريقة دي مش مدعومة');
