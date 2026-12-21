@@ -23,6 +23,17 @@ function migrate(db) {
     db.exec('CREATE INDEX IF NOT EXISTS returns_sale_idx ON returns (sale_id)');
   }
 
+  // v2: المرتجعات بقت idempotent — نفس client_uuid ميعملش مرتجعين
+  if (!cols('returns').includes('client_uuid')) {
+    db.exec('ALTER TABLE returns ADD COLUMN client_uuid TEXT');
+  }
+  try {
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS returns_client_uuid_idx
+               ON returns (client_uuid) WHERE client_uuid IS NOT NULL`);
+  } catch (err) {
+    console.error('[migrate] فهرس client_uuid للمرتجع ما اتعملش (فيه تكرار؟):', err.message);
+  }
+
   // --- v2: البحث العربي + الدلتا -------------------------------------------
   if (!cols('products').includes('name_search')) {
     db.exec('ALTER TABLE products ADD COLUMN name_search TEXT');

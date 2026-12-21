@@ -146,6 +146,26 @@ function needInt(value, field, { min = null, max = null } = {}) {
   return n;
 }
 
+/** بوليان صريح: "false" النصية مكانتش تتحوّل لـ1 بالغلط */
+function needBool(value, field) {
+  if (value === true || value === 1 || value === '1' || value === 'true') return 1;
+  if (value === false || value === 0 || value === '0' || value === 'false') return 0;
+  throw bad('invalid_' + field, `قيمة غير صحيحة في الحقل: ${field}`);
+}
+
+/** تاريخ يوم بصيغة YYYY-MM-DD وبس — "notadate" و2026-13-45 كانوا بيوصلوا للـDate ويرموا 500 */
+function needDate(value) {
+  if (value == null || String(value).trim() === '') return null;
+  const s = String(value).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw bad('invalid_date', 'التاريخ لازم يكون بالشكل YYYY-MM-DD.');
+  const [y, m, d] = s.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) {
+    throw bad('invalid_date', 'التاريخ غير موجود في التقويم.');
+  }
+  return s;
+}
+
 function needText(value, field, { max = 200 } = {}) {
   const s = value == null ? '' : String(value).trim();
   if (!s) throw bad('missing_' + field, `الحقل مطلوب: ${field}`);
@@ -164,7 +184,13 @@ function mapSqliteError(err) {
     return new ApiError(409, 'serial_already_sold', 'السيريال ده متسجل على فاتورة قبل كده.');
   }
   if (msg.includes('UNIQUE constraint failed: products.barcode')) return new ApiError(409, 'duplicate_barcode', 'الباركود مستخدم لصنف تاني.');
+  if (msg.includes('UNIQUE constraint failed: returns.client_uuid')) return new ApiError(409, 'duplicate_return', 'المرتجع ده مسجل بالفعل.');
   if (msg.includes('CHECK constraint failed')) return new ApiError(400, 'check_failed', 'بيانات غير مقبولة.');
+  // قاعدة البيانات مشغولة/مقفولة: ده مؤقت، فالمفروض 503 قابل لإعادة المحاولة مش 500
+  const busy = err && (err.errcode === 5 || err.errcode === 6);
+  if (busy || /database is (locked|busy)/i.test(msg)) {
+    return new ApiError(503, 'db_busy', 'قاعدة البيانات مشغولة دلوقتي. جرّب تاني بعد لحظة.');
+  }
   return err;
 }
 
@@ -463,6 +489,7 @@ function createSale(body) {
 function createReturn(body) {
   const method = String(body.refund_method || 'cash');
   if (!['cash', 'credit'].includes(method)) throw bad('invalid_refund_method', 'طريقة الاسترداد غير معروفة.');
+  const clientUuid = body.client_uuid ? String(body.client_uuid).slice(0, 100) : null;
   const lines = Array.isArray(body.lines) ? body.lines : [];
   if (!lines.length) throw bad('empty_return', 'المرتجع فاضي: اختر صنف وكمية.');
   if (lines.length > 50) throw bad('too_many_lines', 'عدد الأصناف في المرتجع كبير جدًا.');
@@ -486,12 +513,17 @@ function createReturn(body) {
   }
 
   return tx(db, () => {
+    // إعادة إرسال نفس المرتجع (شبكة قطعت والكاشير جرّب تاني) مش المفروض تخصم مرتين
+    if (clientUuid) {
+      const dup = get(db, 'SELECT id FROM returns WHERE client_uuid = ?', clientUuid);
+      if (dup) return { ...returnView(dup.id), deduplicated: true };
+    }
     const reasons = new Set();
     for (const raw of lines) if (raw.reason) reasons.add(String(raw.reason).trim());
     const summary = headerReason || [...reasons].join(' / ') || 'مرتجع';
 
-    const info = run(db, `INSERT INTO returns (shift_id, sale_id, created_at, reason, refund_method, customer_id, cashier_name)
-                          VALUES (?, ?, ?, ?, ?, ?, ?)`, shiftId, saleId, createdAt, summary.slice(0, 200), method, customerId, actorName(body));
+    const info = run(db, `INSERT INTO returns (shift_id, sale_id, created_at, reason, refund_method, customer_id, cashier_name, client_uuid)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, shiftId, saleId, createdAt, summary.slice(0, 200), method, customerId, actorName(body), clientUuid);
     const returnId = Number(info.lastInsertRowid);
 
     const insertLine = db.prepare(`
@@ -900,10 +932,10 @@ function productPayload(body, existing = null) {
   const sale = needInt(body.sale_price_piasters, 'sale_price_piasters', { min: 0 });
   const stock = body.stock_milli == null ? (existing ? existing.stock_milli : 0) : needInt(body.stock_milli, 'stock_milli', { min: 0 });
   const minStock = body.min_stock_milli == null ? (existing ? existing.min_stock_milli : 0) : needInt(body.min_stock_milli, 'min_stock_milli', { min: 0 });
-  const isActive = body.is_active == null ? (existing ? existing.is_active : 1) : (body.is_active ? 1 : 0);
-  const tracksSerial = body.tracks_serial == null ? (existing ? existing.tracks_serial : 0) : (body.tracks_serial ? 1 : 0);
+  const isActive = body.is_active == null ? (existing ? existing.is_active : 1) : needBool(body.is_active, 'is_active');
+  const tracksSerial = body.tracks_serial == null ? (existing ? existing.tracks_serial : 0) : needBool(body.tracks_serial, 'tracks_serial');
   const warranty = body.warranty_months == null ? (existing ? existing.warranty_months : 0) : needInt(body.warranty_months, 'warranty_months', { min: 0, max: 120 });
-  const isSpice = body.is_spice == null ? (existing ? existing.is_spice : 0) : (body.is_spice ? 1 : 0);
+  const isSpice = body.is_spice == null ? (existing ? existing.is_spice : 0) : needBool(body.is_spice, 'is_spice');
   return { name_ar, barcode, unit, purchase, sale, stock, minStock, isActive, tracksSerial, warranty, isSpice,
            name_search: normalize_ar(name_ar) };
 }
@@ -956,6 +988,15 @@ route('PUT', '/api/products/:id', ({ params, body }) => {
   const id = needInt(params.id, 'id', { min: 1 });
   const existing = getProduct(id);
   if (!existing) throw new ApiError(404, 'not_found', 'الصنف غير موجود.');
+  // المخزون مش بيتكتب بالرقم المطلق من هنا: الكتابة المطلقة بتمسح أي بيع حصل في النص
+  // (lost update). التعديل لازم يعدّي على /adjust عشان يتسجل كتسوية باسم اللي عملها.
+  if (body.stock_milli != null) {
+    const asked = needInt(body.stock_milli, 'stock_milli', { min: 0 });
+    if (asked !== existing.stock_milli) {
+      throw new ApiError(409, 'stock_requires_adjustment',
+        'المخزون بيتعدّل من شاشة التسوية (POST /api/products/:id/adjust) مش من تعديل الصنف.');
+    }
+  }
   const p = productPayload(body, existing);
   const who = actorName(body);
   assertBarcodeFree(p.barcode, id);
@@ -1010,8 +1051,8 @@ route('POST', '/api/products/:id/adjust', ({ params, body }) => {
   const reason = needText(body.reason, 'reason', { max: 200 });
   if (p.stock_milli + delta < 0) throw bad('negative_stock', 'التسوية هتخلي المخزون بالسالب.');
   return tx(db, () => {
-    run(db, 'INSERT INTO stock_adjustments (product_id, created_at, delta_milli, reason) VALUES (?,?,?,?)',
-      id, nowIso(), delta, reason);
+    run(db, 'INSERT INTO stock_adjustments (product_id, created_at, delta_milli, reason, actor) VALUES (?,?,?,?,?)',
+      id, nowIso(), delta, reason, actorName(body));
     run(db, 'UPDATE products SET stock_milli = stock_milli + ?, updated_at = ? WHERE id = ?', delta, nowIso(), id);
     return { product: stripInternal(getProduct(id)) };
   });
@@ -1280,7 +1321,7 @@ route('GET', '/api/price-history', ({ query }) => {
 });
 
 // --- report ----------------------------------------------------------------
-route('GET', '/api/report/daily', ({ query }) => dailyReport(query.get('date') || todayCairo()));
+route('GET', '/api/report/daily', ({ query }) => dailyReport(needDate(query.get('date')) || todayCairo()));
 
 // ---------------------------------------------------------------------------
 // HTTP plumbing
@@ -1296,13 +1337,20 @@ const MIME = {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let tooBig = false;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > 2 * 1024 * 1024) { reject(new ApiError(413, 'too_large', 'الطلب كبير جدًا.')); req.destroy(); return; }
+      if (tooBig) {
+        // بنرمي الباقي بدل ما نقطع الاتصال، وإلا العميل بيشوف ECONNRESET مش 413
+        if (size > 8 * 1024 * 1024) { req.destroy(); return; }
+        return;
+      }
+      if (size > 2 * 1024 * 1024) { tooBig = true; chunks.length = 0; return; }
       chunks.push(c);
     });
     req.on('end', () => {
+      if (tooBig) return reject(new ApiError(413, 'too_large', 'الطلب كبير جدًا.'));
       const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw) return resolve({});
       try { resolve(JSON.parse(raw)); } catch { reject(new ApiError(400, 'bad_json', 'صيغة الطلب غير صحيحة.')); }
@@ -1334,7 +1382,14 @@ function checkAuth(req, res) {
 }
 
 function serveStatic(req, res, pathname) {
-  let rel = decodeURIComponent(pathname);
+  // decodeURIComponent بيرمي URIError على %-encoding بايظ — من غير الـcatch ده العملية كلها بتقع
+  let rel;
+  try { rel = decodeURIComponent(pathname); }
+  catch {
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.end('مسار غير صالح');
+    return;
+  }
   if (rel === '/' || rel === '') rel = '/index.html';
   const file = path.join(PUBLIC_DIR, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
   if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403).end('forbidden'); return; }
@@ -1375,10 +1430,14 @@ const server = http.createServer(async (req, res) => {
     if (!matched) {
       // distinguish "wrong method" from "no such route"
       const otherMethod = routes.some((r) => r.re.test(pathname));
-      throw new ApiError(otherMethod ? 405 : 404, 'not_found', 'المسار غير موجود.');
+      if (otherMethod) throw new ApiError(405, 'method_not_allowed', 'الطريقة دي مش مدعومة على المسار ده.');
+      throw new ApiError(404, 'not_found', 'المسار غير موجود.');
     }
     const params = {};
-    matched.route.keys.forEach((k, i) => { params[k] = decodeURIComponent(matched.m[i + 1]); });
+    matched.route.keys.forEach((k, i) => {
+      try { params[k] = decodeURIComponent(matched.m[i + 1]); }
+      catch { throw new ApiError(400, 'invalid_path', 'المسار فيه ترميز غير صالح.'); }
+    });
     const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};
     const result = await matched.route.handler({ params, query: url.searchParams, body, req });
     sendJson(res, 200, result);
