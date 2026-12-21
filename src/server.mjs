@@ -152,6 +152,10 @@ function needInt(value, field, { min = null, max = null } = {}) {
   let n = value;
   if (typeof n === 'string') {
     const normalized = toAsciiNumber(n).trim();
+    // أرقام عشرية بس: Number('0x10') = 16 وNumber('1e3') = 1000 كانوا بيعدّوا
+    if (normalized !== '' && !/^[+-]?\d+$/.test(normalized)) {
+      throw bad('invalid_' + field, `قيمة غير صحيحة في الحقل: ${field}`);
+    }
     if (normalized !== '') n = Number(normalized);
   }
   if (typeof n !== 'number' || !Number.isFinite(n) || !Number.isInteger(n)) {
