@@ -2,6 +2,7 @@
 //  npm test — بيشغّل السويتين على قاعدة مؤقتة من غير أي إعداد يدوي.
 //  ١) test/verify.mjs     (الشكل القديم — 61 فحص)
 //  ٢) test/verify-v2.mjs  (v2 — snapshot/دلتا/بحث/صفحات/رفض الإقلاع)
+//  ٣) test/verify-qa-fixes.mjs (إصلاحات مراجعة QA: ترميز بايظ، 413، مرتجع idempotent، مخزون)
 // ============================================================================
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -57,10 +58,12 @@ const legacy = await run(process.execPath, ['--no-warnings', 'test/verify.mjs', 
 process.stdout.write(legacy.out);
 const v2 = await run(process.execPath, ['--no-warnings', 'test/verify-v2.mjs']);
 process.stdout.write(v2.out);
+const qa = await run(process.execPath, ['--no-warnings', 'test/verify-qa-fixes.mjs']);
+process.stdout.write(qa.out);
 
 server.kill('SIGTERM');
 await sleep(200);
 
-const ok = legacy.code === 0 && v2.code === 0;
+const ok = legacy.code === 0 && v2.code === 0 && qa.code === 0;
 console.log(ok ? '\n✅ السويتين نجحوا\n' : '\n❌ فيه فحوصات فشلت\n');
 process.exit(ok ? 0 : 1);
