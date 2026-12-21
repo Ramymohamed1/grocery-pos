@@ -591,7 +591,7 @@ function productModal(product) {
             if (delta !== 0) {
               await api(`/api/products/${p.id}/adjust`, {
                 method: 'POST',
-                body: { delta_milli: delta, reason: 'تعديل يدوي من شاشة الأصناف' },
+                body: { delta_milli: delta, reason: 'تعديل يدوي من شاشة الأصناف', actor: state.cashier },
               });
             }
           }
