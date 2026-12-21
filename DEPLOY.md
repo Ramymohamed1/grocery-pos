@@ -53,11 +53,21 @@ scp <render-shell-connection>:/var/data/backups/pos-XXXX.db ./pos-backup.db
 sqlite3 ./pos-backup.db "PRAGMA integrity_check; SELECT COUNT(*) FROM products;"
 ```
 
-لو `sqlite3` مش موجود في الـShell، استخدم نسخة Node:
+صورة الـDocker مبنية على `node:22-alpine` ومفيهاش `sqlite3`، فالـShell بتاع Render مش هيلاقيه.
+استخدم نسخة Node دي (شغالة ومتجرّبة):
 
 ```bash
-node -e "const{DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('/var/data/pos.db');d.exec(\"VACUUM INTO '/var/data/backups/pos-'||Date.now()||'.db'\");console.log('ok')"
+mkdir -p /var/data/backups
+node -e "const{DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('/var/data/pos.db');d.prepare('VACUUM INTO ?').run('/var/data/backups/pos-'+Date.now()+'.db');console.log('ok')"
 ```
+
+المسار لازم يتـbind كـparameter (`VACUUM INTO ?`). الصيغة القديمة اللي كانت هنا
+(`VACUUM INTO '...' || Date.now() || '.db'`) بترمي `near "(": syntax error` لأن
+SQLite مش بيقبل تعبير في `VACUUM INTO`.
+
+**متعملش `cp /var/data/pos.db backup.db` والسيرفر شغال:** القاعدة في وضع WAL، وكل الكتابات
+الجديدة بتبقى في `pos.db-wal`. النسخة اللي هتاخدها بالـ`cp` هتطلع ناقصة أو فاضية (اتجرّب:
+الملف طلع 4 كيلوبايت والقاعدة الأصلية فيها كل الفواتير). استخدم `VACUUM INTO` أو وقّف السيرفر الأول.
 
 ## ٥) فحص الصحة بعد النشر
 
