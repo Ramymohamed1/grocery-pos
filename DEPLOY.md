@@ -23,6 +23,8 @@
 4. افحص الصحة:
    - `curl -s https://grocery-pos-73ce.onrender.com/api/health` → `{"ok":true,...}`
    - `curl -s "https://grocery-pos-73ce.onrender.com/api/products?limit=5"` → `count` و`products`
+   - `curl -s -u user:pass https://grocery-pos-73ce.onrender.com/api/admin/health` → مسار القاعدة وحجمها
+     و`journal_mode` ونسخة المخطط وعدد صفوف الجداول و`db_id` و`boot_count` وحالة الماونت
    - افتح `/` واتأكد إن شاشة البيع بتفتح.
 
 ## ٣) الرجوع (rollback)
@@ -67,6 +69,7 @@ node -e "const{DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('/v
 | snapshot | `curl -s ".../api/products?snapshot=1"` | فيه `server_time` و`full:true` |
 | باركود | `curl -s .../api/products/barcode/6221001000019` | `{"product":{...}}` |
 | الفواتير | `curl -s ".../api/invoices?range=today"` | فيه `invoices` و`total_count` |
+| حالة النظام (ورا auth) | `curl -s -u user:pass .../api/admin/health` | فيه `db` و`mount` و`boot_count` و`uptime_seconds` |
 
 ## ٦) متغيرات البيئة المهمة
 
@@ -78,6 +81,7 @@ node -e "const{DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('/v
 | `SNAPSHOT_MAX_ROWS` | `20000` (افتراضي) | سقف ردّ الـsnapshot؛ فوقه 413 وكود `snapshot_too_large` |
 | `NODE_ENV` | `production` | بيقفل الزرع التلقائي وبيفشل بصوت عالي لو القاعدة فاضية |
 | `POS_DATA_DIR` | `/var/data` (افتراضي) | مسار القرص الدائم اللي بيتقارن بيه `POS_DB` في اللوج |
+| `POS_ALLOW_EPHEMERAL` | مش متظبط | لو `1` بيسمح بالتشغيل على مساحة مؤقتة (نفس جهاز الجذر في `st_dev`)، للتطوير والاختبار بس، وممنوع في الإنتاج |
 | `SEED_ON_EMPTY` | مش متظبط | لازم `1` عشان يزرع المحل التجريبي، ومرفوض في الإنتاج |
 
 ## ٧) الزرع والقرص — مهم
