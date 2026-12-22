@@ -746,7 +746,15 @@ function route(method, pattern, handler) {
 }
 
 // --- meta ------------------------------------------------------------------
-route('GET', '/api/health', () => ({ ok: true, now: nowIso(), today: todayCairo() }));
+// بصمة البناء: مينفعش تقول «اللايف مطابق للمراجعة» وإحنا مش عارفين اللايف شغال أنهي كود.
+// POS_COMMIT بينحط وقت النشر (Render بيوفّره كـ RENDER_GIT_COMMIT)، وبيظهر في /api/health.
+const BUILD = {
+  commit: (process.env.POS_COMMIT || process.env.RENDER_GIT_COMMIT || '').trim().slice(0, 64) || null,
+  built_at: (process.env.POS_BUILD_AT || '').trim().slice(0, 40) || null,
+  node: process.version,
+  schema_version: SCHEMA_VERSION,
+};
+route('GET', '/api/health', () => ({ ok: true, now: nowIso(), today: todayCairo(), build: BUILD }));
 
 // --- حالة النظام (ورا auth) -------------------------------------------------
 // --- النسخ الاحتياطي ---------------------------------------------------------
