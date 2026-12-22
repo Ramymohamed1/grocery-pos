@@ -13,6 +13,8 @@ import { openDb, tx, all, get, run, nextProductId, reserveDeletedProductId, ensu
          registerBoot, metaState, SCHEMA_VERSION } from './db.mjs';
 import { nowIso, cairoDayRange, todayCairo, fmtCairo, TZ } from './time.mjs';
 import { seedIfEmpty } from './seed.mjs';
+import { hashPassword, verifyPassword, createSession, sessionUser, destroySession, purgeExpiredSessions,
+         roleCan, ROLES, loginBlocked, noteLoginFailure, clearLoginFailures, audit } from './auth.mjs';
 import { normalize_ar, searchTokens, NORMALIZER_VERSION, toAsciiDigits, toAsciiNumber } from './normalize.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -227,7 +229,9 @@ function getSetting(key, fallback = null) {
   return row ? row.value : fallback;
 }
 
-function actorName(body) {
+function actorName(body, user = null) {
+  // المستخدم المسجّل هو المصدر: اسم العميل نص بيبعته المتصفح، مش هوية
+  if (user) return String(user.display_name || user.username).slice(0, 80);
   const a = body && body.actor ? String(body.actor).trim() : '';
   return (a || getSetting('cashier_name', 'الكاشير')).slice(0, 80);
 }
@@ -410,7 +414,7 @@ function resolveShiftForSale(body, createdAt) {
 // ---------------------------------------------------------------------------
 // sales
 // ---------------------------------------------------------------------------
-function createSale(body) {
+function createSale(body, user = null) {
   const clientUuid = body.client_uuid ? String(body.client_uuid).slice(0, 100) : null;
   if (clientUuid) {
     const existing = get(db, 'SELECT id FROM sales WHERE client_uuid = ?', clientUuid);
@@ -434,7 +438,7 @@ function createSale(body) {
   const createdAt = saleCreatedAt(body);
   const shiftId = resolveShiftForSale(body, createdAt);
 
-  const cashier = actorName(body);
+  const cashier = actorName(body, user);
 
   // --- تجهيز السطور: كل سطر صنف واحد ---
   const prepared = lines.map((raw) => {
@@ -546,7 +550,7 @@ function createSale(body) {
 // ---------------------------------------------------------------------------
 // returns
 // ---------------------------------------------------------------------------
-function createReturn(body) {
+function createReturn(body, user = null) {
   const method = String(body.refund_method || 'cash');
   if (!['cash', 'credit'].includes(method)) throw bad('invalid_refund_method', 'طريقة الاسترداد غير معروفة.');
   const clientUuid = body.client_uuid ? String(body.client_uuid).slice(0, 100) : null;
@@ -583,7 +587,7 @@ function createReturn(body) {
     const summary = headerReason || [...reasons].join(' / ') || 'مرتجع';
 
     const info = run(db, `INSERT INTO returns (shift_id, sale_id, created_at, reason, refund_method, customer_id, cashier_name, client_uuid)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, shiftId, saleId, createdAt, summary.slice(0, 200), method, customerId, actorName(body), clientUuid);
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, shiftId, saleId, createdAt, summary.slice(0, 200), method, customerId, actorName(body, user), clientUuid);
     const returnId = Number(info.lastInsertRowid);
 
     const insertLine = db.prepare(`
@@ -736,7 +740,7 @@ const routes = [];
 function route(method, pattern, handler) {
   const keys = [];
   const re = new RegExp('^' + pattern.replace(/:[A-Za-z_]+/g, (m) => { keys.push(m.slice(1)); return '([^/]+)'; }) + '$');
-  routes.push({ method, re, keys, handler });
+  routes.push({ method, pattern, re, keys, handler, perm: 'manage' });
 }
 
 // --- meta ------------------------------------------------------------------
@@ -1128,7 +1132,7 @@ route('POST', '/api/products/:id/adjust', ({ params, body }) => {
 });
 
 // --- sales -----------------------------------------------------------------
-route('POST', '/api/sales', ({ body }) => createSale(body));
+route('POST', '/api/sales', ({ body, user }) => createSale(body, user));
 
 route('GET', '/api/sales', ({ query }) => {
   // التاريخ لازم يتفحص هنا كمان — قيمة بايظة كانت بتوصل لـcairoDayRange وترمي 500
@@ -1237,7 +1241,7 @@ route('GET', '/api/invoices/:id', ({ params }) => {
 });
 
 // --- returns ---------------------------------------------------------------
-route('POST', '/api/returns', ({ body }) => ({ return: createReturn(body) }));
+route('POST', '/api/returns', ({ body, user }) => ({ return: createReturn(body, user) }));
 
 route('GET', '/api/returns', ({ query }) => {
   // التاريخ لازم يتفحص هنا كمان — قيمة بايظة كانت بتوصل لـcairoDayRange وترمي 500
@@ -1399,6 +1403,190 @@ route('GET', '/api/price-history', ({ query }) => {
 
 // --- report ----------------------------------------------------------------
 route('GET', '/api/report/daily', ({ query }) => dailyReport(needDate(query.get('date')) || todayCairo()));
+
+// ---------------------------------------------------------------------------
+// auth: users, sessions, permissions
+// ---------------------------------------------------------------------------
+const COOKIE = 'pos_session';
+
+function cookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+function isHttps(req) {
+  return req.socket && req.socket.encrypted ? true : String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+}
+
+function sessionCookie(req, token, maxAgeSeconds) {
+  const bits = [`${COOKIE}=${encodeURIComponent(token)}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAgeSeconds}`];
+  if (isHttps(req)) bits.push('Secure');
+  return bits.join('; ');
+}
+
+function userCount() {
+  return get(db, 'SELECT COUNT(*) AS n FROM users WHERE is_active = 1').n;
+}
+
+// --- أول تشغيل: مستخدم مدير من البيئة، وإلا الإنتاج مش بيقوم ---
+if (userCount() === 0) {
+  const adminUser = (process.env.POS_ADMIN_USER || '').trim().toLowerCase();
+  const adminPass = process.env.POS_ADMIN_PASSWORD || '';
+  if (adminUser && adminPass) {
+    let hash;
+    try { hash = hashPassword(adminPass); }
+    catch { fatal('auth_bootstrap_failed', ['POS_ADMIN_PASSWORD لازم ٨ حروف على الأقل.']); }
+    run(db, `INSERT INTO users (username, display_name, password_hash, role, is_active, created_at)
+             VALUES (?,?,?,'manager',1,?)`, adminUser, 'مدير المحل', hash, nowIso());
+    console.log(`      تم إنشاء مستخدم المدير: ${adminUser} (كلمة السر من POS_ADMIN_PASSWORD)`);
+  } else if (IS_PROD) {
+    fatal('auth_not_configured', [
+      'مفيش أي مستخدم في القاعدة، والسيرفر مش بيقوم في الإنتاج من غير تسجيل دخول.',
+      'ظبط POS_ADMIN_USER و POS_ADMIN_PASSWORD لأول إقلاع، وبعدها غيّر كلمة السر من شاشة المستخدمين.',
+    ]);
+  } else {
+    console.warn('      ⚠️  مفيش مستخدمين لسه — الـAPI مفتوح في وضع التطوير. أنشئ مستخدم قبل النشر.');
+  }
+}
+
+/** auth بيتفعّل أول ما يبقى فيه مستخدم. الإنتاج مش بيقوم من غير مستخدم. */
+const AUTH_ENFORCED = userCount() > 0 || process.env.POS_REQUIRE_AUTH === '1';
+
+function currentUser(req) {
+  return sessionUser(db, cookies(req)[COOKIE]);
+}
+
+route('POST', '/api/auth/login', ({ body, req }) => {
+  const username = String(body.username || '').trim().toLowerCase();
+  const password = String(body.password || '');
+  const ip = req.socket && req.socket.remoteAddress;
+  if (!username || !password) throw bad('missing_credentials', 'اكتب اسم المستخدم وكلمة السر.');
+
+  const lockedFor = loginBlocked(username);
+  if (lockedFor) {
+    throw new ApiError(429, 'too_many_attempts', `محاولات كتير غلط. جرّب بعد ${Math.ceil(lockedFor / 60)} دقيقة.`);
+  }
+  const u = get(db, 'SELECT * FROM users WHERE username = ? AND is_active = 1', username);
+  const ok = u && verifyPassword(password, u.password_hash);
+  if (!ok) {
+    noteLoginFailure(username);
+    audit(db, { user: null, action: 'login_failed', entity: 'user', entityId: username, ip });
+    throw new ApiError(401, 'invalid_credentials', 'اسم المستخدم أو كلمة السر غلط.');
+  }
+  clearLoginFailures(username);
+  const s = createSession(db, u.id);
+  run(db, 'UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), u.id);
+  const user = { id: u.id, username: u.username, display_name: u.display_name, role: u.role };
+  audit(db, { user, action: 'login', entity: 'user', entityId: u.id, ip });
+  return { user, expires_at: s.expiresAt, _cookie: sessionCookie(req, s.token, s.maxAgeSeconds) };
+});
+
+route('POST', '/api/auth/logout', ({ req }) => {
+  const user = currentUser(req);
+  destroySession(db, cookies(req)[COOKIE]);
+  if (user) audit(db, { user, action: 'logout', entity: 'user', entityId: user.id, ip: req.socket && req.socket.remoteAddress });
+  return { ok: true, _cookie: `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` };
+});
+
+route('GET', '/api/auth/me', ({ req }) => {
+  const user = currentUser(req);
+  return { user: user || null, auth_required: AUTH_ENFORCED };
+});
+
+// --- users (manager only) ---
+route('GET', '/api/users', () => ({
+  count: get(db, 'SELECT COUNT(*) AS n FROM users').n,
+  users: all(db, 'SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users ORDER BY id'),
+}));
+
+route('POST', '/api/users', ({ body, req }) => {
+  const username = String(body.username || '').trim().toLowerCase();
+  if (!/^[a-z0-9._-]{3,40}$/.test(username)) throw bad('invalid_username', 'اسم المستخدم: حروف إنجليزي وأرقام ونقطة، من ٣ لـ٤٠.');
+  const role = String(body.role || 'cashier');
+  if (!ROLES.includes(role)) throw bad('invalid_role', 'الدور لازم يكون cashier أو manager.');
+  let hash;
+  try { hash = hashPassword(String(body.password || '')); }
+  catch (e) { throw bad('invalid_password', 'كلمة السر لازم ٨ حروف على الأقل.'); }
+  if (get(db, 'SELECT id FROM users WHERE username = ?', username)) throw new ApiError(409, 'duplicate_username', 'اسم المستخدم مستعمل.');
+  const info = run(db, `INSERT INTO users (username, display_name, password_hash, role, is_active, created_at)
+                        VALUES (?,?,?,?,1,?)`, username, String(body.display_name || '').slice(0, 80), hash, role, nowIso());
+  const user = currentUser(req);
+  audit(db, { user, action: 'user_created', entity: 'user', entityId: username, details: { role } });
+  return { user: { id: Number(info.lastInsertRowid), username, role, display_name: body.display_name || '' } };
+});
+
+route('PUT', '/api/users/:id', ({ params, body, req }) => {
+  const id = needInt(params.id, 'id', { min: 1 });
+  const u = get(db, 'SELECT * FROM users WHERE id = ?', id);
+  if (!u) throw new ApiError(404, 'not_found', 'المستخدم غير موجود.');
+  if (body.role != null) {
+    if (!ROLES.includes(String(body.role))) throw bad('invalid_role', 'دور غير معروف.');
+    run(db, 'UPDATE users SET role = ? WHERE id = ?', String(body.role), id);
+  }
+  if (body.is_active != null) run(db, 'UPDATE users SET is_active = ? WHERE id = ?', body.is_active ? 1 : 0, id);
+  if (body.display_name != null) run(db, 'UPDATE users SET display_name = ? WHERE id = ?', String(body.display_name).slice(0, 80), id);
+  if (body.password) {
+    let hash;
+    try { hash = hashPassword(String(body.password)); } catch { throw bad('invalid_password', 'كلمة السر لازم ٨ حروف على الأقل.'); }
+    run(db, 'UPDATE users SET password_hash = ? WHERE id = ?', hash, id);
+    run(db, 'DELETE FROM sessions WHERE user_id = ?', id);   // كلمة سر جديدة = جلسات قديمة تموت
+  }
+  const me = currentUser(req);
+  audit(db, { user: me, action: 'user_updated', entity: 'user', entityId: id, details: { role: body.role, is_active: body.is_active, password_reset: !!body.password } });
+  return { user: get(db, 'SELECT id, username, display_name, role, is_active FROM users WHERE id = ?', id) };
+});
+
+route('GET', '/api/audit', ({ query }) => {
+  const limit = Math.min(500, Math.max(1, Number(query.get('limit') || 100)));
+  const rows = all(db, `SELECT * FROM audit_log ORDER BY id DESC LIMIT ?`, limit);
+  return { count: rows.length, entries: rows.map((r) => ({ ...r, details: r.details ? JSON.parse(r.details) : null })) };
+});
+
+// --- which role may call which route (anything unlisted defaults to manage) ---
+const PERM_BY_ROUTE = {
+  'GET /api/state': 'read',
+  'GET /api/products': 'read',
+  'GET /api/products/barcode/:code': 'read',
+  'GET /api/products/:id': 'read',
+  'GET /api/products/:id/returnable': 'read',
+  'POST /api/products': 'manage',
+  'PUT /api/products/:id': 'manage',
+  'DELETE /api/products/:id': 'manage',
+  'POST /api/products/:id/adjust': 'manage',
+  'POST /api/sales': 'sell',
+  'GET /api/sales': 'read',
+  'GET /api/sales/:id': 'read',
+  'GET /api/invoices': 'read',
+  'GET /api/invoices/:id': 'read',
+  'POST /api/returns': 'sell',
+  'GET /api/returns': 'read',
+  'GET /api/returns/:id': 'read',
+  'GET /api/customers': 'read',
+  'POST /api/customers': 'sell',
+  'GET /api/customers/:id': 'read',
+  'POST /api/customers/:id/payments': 'sell',
+  'GET /api/shifts/current': 'read',
+  'GET /api/shifts': 'read',
+  'POST /api/shifts/open': 'sell',
+  'POST /api/shifts/close': 'sell',
+  'GET /api/serials': 'read',
+  'GET /api/settings': 'read',
+  'PUT /api/settings': 'manage',
+  'GET /api/price-history': 'manage',
+  'GET /api/report/daily': 'manage',
+  'GET /api/admin/health': 'manage',
+  'GET /api/users': 'manage',
+  'POST /api/users': 'manage',
+  'PUT /api/users/:id': 'manage',
+  'GET /api/audit': 'manage',
+  'GET /api/auth/me': 'read',
+  'POST /api/auth/logout': 'read',
+};
+for (const r of routes) r.perm = PERM_BY_ROUTE[`${r.method} ${r.pattern}`] || 'manage';
 
 // ---------------------------------------------------------------------------
 // HTTP plumbing

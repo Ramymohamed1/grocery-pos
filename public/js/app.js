@@ -26,14 +26,64 @@ export const state = {
   catalogServerTime: null,
 };
 
+// ------------------------------------------------------------- login gate ---
+/** مفيش بيانات من غير تسجيل دخول: بنسأل السيرفر مين أنا قبل أي حاجة */
+async function requireLogin() {
+  let me = null;
+  try { me = await api('/api/auth/me'); } catch { return; }   // أوفلاين أو سيرفر قديم
+  if (!me || !me.auth_required) return;
+  if (me.user) { state.user = me.user; return; }
+
+  await new Promise((resolve) => {
+    openModal({
+      title: 'تسجيل الدخول',
+      body: `
+        <label class="field"><span>اسم المستخدم</span>
+          <input id="loginUser" class="input" autocomplete="username" autocapitalize="none"></label>
+        <label class="field"><span>كلمة السر</span>
+          <input id="loginPass" class="input" type="password" autocomplete="current-password"></label>
+        <div id="loginErr" style="color:var(--danger);min-height:18px;font-size:13px"></div>`,
+      footer: '<button class="btn btn-primary" id="loginBtn" style="flex:1">دخول</button>',
+      onMount(wrap) {
+        const userEl = wrap.querySelector('#loginUser');
+        const passEl = wrap.querySelector('#loginPass');
+        const errEl = wrap.querySelector('#loginErr');
+        const btn = wrap.querySelector('#loginBtn');
+        const go = async () => {
+          errEl.textContent = '';
+          btn.disabled = true;
+          try {
+            const res = await api('/api/auth/login', { method: 'POST', body: { username: userEl.value.trim(), password: passEl.value } });
+            state.user = res.user;
+            wrap.remove();
+            resolve();
+          } catch (e) {
+            btn.disabled = false;
+            errEl.textContent = e.message || 'الدخول فشل';
+            passEl.select();
+          }
+        };
+        btn.addEventListener('click', go);
+        wrap.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+        setTimeout(() => userEl.focus(), 60);
+      },
+    });
+  });
+}
+
 // ------------------------------------------------------------------- boot ---
 async function boot() {
+  await requireLogin();
   state.products = cache.products();
   state.customers = cache.customers();
   state.shift = cache.shift();
   state.cashier = cache.shop().cashier_name || state.cashier;
 
   $('#shopName').textContent = cache.shop().name || SHOP.name;
+  if (state.user) {
+    state.cashier = state.user.display_name || state.user.username;
+    localStorage.setItem(CASHIER_KEY, state.cashier);
+  }
   $('#cashierName').textContent = state.cashier;
 
   // وضع الطباعة: افتراضي «بدون» — المحل اللي معندوش طابعة ميتعبش

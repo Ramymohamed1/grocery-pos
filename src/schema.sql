@@ -414,3 +414,43 @@ BEGIN UPDATE meta SET value = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key = '
 CREATE TRIGGER IF NOT EXISTS meta_touch_products_upd
 AFTER UPDATE ON products
 BEGIN UPDATE meta SET value = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key = 'last_write_at'; END;
+
+-- ===========================================================================
+--  USERS / SESSIONS / AUDIT  (F1)
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY,
+  username      TEXT    NOT NULL UNIQUE CHECK (length(trim(username)) >= 3),
+  display_name  TEXT    NOT NULL DEFAULT '',
+  password_hash TEXT    NOT NULL CHECK (password_hash LIKE 'scrypt$%'),
+  role          TEXT    NOT NULL CHECK (role IN ('cashier', 'manager')),
+  is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+  created_at    TEXT    NOT NULL,
+  last_login_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash   TEXT    PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  created_at   TEXT    NOT NULL,
+  last_seen_at TEXT    NOT NULL,
+  expires_at   TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions (user_id);
+CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id        INTEGER PRIMARY KEY,
+  at        TEXT NOT NULL,
+  user_id   INTEGER,
+  username  TEXT,
+  role      TEXT,
+  action    TEXT NOT NULL,
+  entity    TEXT,
+  entity_id TEXT,
+  details   TEXT,
+  ip        TEXT
+);
+CREATE INDEX IF NOT EXISTS audit_at_idx ON audit_log (at);
+CREATE INDEX IF NOT EXISTS audit_user_idx ON audit_log (user_id);
+CREATE INDEX IF NOT EXISTS audit_action_idx ON audit_log (action);
