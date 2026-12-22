@@ -290,9 +290,24 @@ GROUP BY c.id;
 -- ===========================================================================
 
 -- --- no sale / return / payment outside an open shift ----------------------
+-- البيع لازم يكون جوّه وردية كانت مفتوحة وقت البيع نفسه. البيع الأوفلاين اللي
+-- بيتزامن بعد ما الوردية اتقفلت مسموح لو وقته جوّه نافذة ورديته، عشان درج الوردية
+-- الجديدة مايتحمّلش بفلوس وردية تانية.
 CREATE TRIGGER IF NOT EXISTS sales_need_open_shift
 BEFORE INSERT ON sales
-WHEN (SELECT status FROM shifts WHERE id = NEW.shift_id) IS NOT 'open'
+WHEN NOT EXISTS (
+  SELECT 1 FROM shifts s
+   WHERE s.id = NEW.shift_id
+     AND (
+       (s.status = 'open'
+        AND (NEW.synced_offline = 0
+             OR julianday(NEW.created_at) >= julianday(s.opened_at) - (5.0 / 1440)))
+       OR (NEW.synced_offline = 1
+           AND s.closed_at IS NOT NULL
+           AND julianday(NEW.created_at) >= julianday(s.opened_at)
+           AND julianday(NEW.created_at) <= julianday(s.closed_at))
+     )
+)
 BEGIN SELECT RAISE(ABORT, 'shift_not_open'); END;
 
 CREATE TRIGGER IF NOT EXISTS returns_need_open_shift

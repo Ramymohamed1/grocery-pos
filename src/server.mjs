@@ -357,15 +357,54 @@ function resolveShiftId(body) {
   return sh.id;
 }
 
-function validClientTime(value, offline) {
-  if (!offline || !value) return nowIso();
-  const t = new Date(String(value));
-  if (Number.isNaN(t.getTime())) return nowIso();
+const OFFLINE_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+// هامش تأخير ساعة الجهاز: دقايق مش ساعات
+const SHIFT_SKEW_MS = 5 * 60 * 1000;
+
+/**
+ * وقت الفاتورة. البيع الأوفلاين بييجي بوقت الجهاز، وده وقت حقيقي لازم يتسجل زي ما هو،
+ * بس بحدود واضحة: بنرفض بدل ما نصلّح الوقت بصمت (كان بيحوّل المستقبل لـ"دلوقتي"
+ * والأقدم من ٧ أيام لـ٧ أيام، فالفاتورة كانت بتتسجل بوقت غلط من غير ما حد يعرف).
+ */
+function saleCreatedAt(body) {
+  if (body.offline !== true) return nowIso();
+  if (body.created_at == null || String(body.created_at).trim() === '') return nowIso();
+  const t = new Date(String(body.created_at));
+  if (Number.isNaN(t.getTime())) throw bad('invalid_created_at', 'وقت الفاتورة مش صحيح.');
   const now = Date.now();
-  const sevenDays = 7 * 24 * 3600 * 1000;
-  if (t.getTime() > now + 5 * 60 * 1000) return nowIso();   // future clock: distrust
-  if (t.getTime() < now - sevenDays) return new Date(now - sevenDays).toISOString();
+  if (t.getTime() > now + 5 * 60 * 1000) throw bad('sale_in_future', 'وقت الفاتورة في المستقبل — راجع ساعة الجهاز.');
+  if (t.getTime() < now - OFFLINE_MAX_AGE_MS) throw bad('sale_too_old', 'الفاتورة أقدم من ٧ أيام — مش هتتسجل.');
   return t.toISOString();
+}
+
+/**
+ * الوردية اللي الفاتورة بتتسجل عليها. البيع الأوفلاين بيتربط بالوردية اللي كانت
+ * مفتوحة وقت البيع، مش بالوردية المفتوحة وقت المزامنة — وإلا درج الوردية الجديدة
+ * بيتحمّل بفلوس وردية تانية والفرق بيطلع غلط.
+ */
+function resolveShiftForSale(body, createdAt) {
+  const offline = body.offline === true;
+  if (body.shift_id != null) {
+    const id = needInt(body.shift_id, 'shift_id', { min: 1 });
+    const sh = get(db, 'SELECT * FROM shifts WHERE id = ?', id);
+    if (!sh) throw new ApiError(409, 'shift_not_found', 'الوردية غير موجودة.');
+    if (sh.status === 'open') return sh.id;
+    if (offline && sh.closed_at && createdAt >= sh.opened_at && createdAt <= sh.closed_at) return sh.id;
+    throw new ApiError(409, 'shift_not_open', 'الوردية مقفولة. افتح وردية الأول قبل البيع.');
+  }
+  if (offline) {
+    const byTime = get(db, `SELECT id FROM shifts
+                             WHERE opened_at <= ? AND (closed_at IS NULL OR closed_at >= ?)
+                             ORDER BY opened_at DESC LIMIT 1`, createdAt, createdAt);
+    if (byTime) return byTime.id;
+    // ساعة الجهاز بتتأخر شوية: بنسمح بهامش صغير قبل فتح الوردية، مش أكتر.
+    const open = openShift();
+    if (open && Date.parse(createdAt) >= Date.parse(open.opened_at) - SHIFT_SKEW_MS) return open.id;
+    throw new ApiError(409, 'no_shift_for_time', 'مفيش وردية مفتوحة وقت الفاتورة ده.');
+  }
+  const sh = openShift();
+  if (!sh) throw new ApiError(409, 'shift_not_open', 'مفيش وردية مفتوحة. افتح وردية الأول قبل البيع.');
+  return sh.id;
 }
 
 // ---------------------------------------------------------------------------
@@ -392,8 +431,8 @@ function createSale(body) {
     if (!c) throw bad('unknown_customer', 'العميل غير موجود.');
   }
 
-  const createdAt = validClientTime(body.created_at, offline);
-  const shiftId = resolveShiftId(body);
+  const createdAt = saleCreatedAt(body);
+  const shiftId = resolveShiftForSale(body, createdAt);
 
   const cashier = actorName(body);
 

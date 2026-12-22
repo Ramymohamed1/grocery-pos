@@ -23,6 +23,27 @@ function migrate(db) {
     db.exec('CREATE INDEX IF NOT EXISTS returns_sale_idx ON returns (sale_id)');
   }
 
+  // v3: قاعدة "مفيش بيع برّه وردية مفتوحة" بقت "مفيش بيع برّه وردية كانت مفتوحة وقت البيع".
+  // لازم نعيد بناء الـtrigger على القواعد القديمة كمان، لأن CREATE TRIGGER IF NOT EXISTS
+  // مش بيلمس trigger موجود.
+  db.exec('DROP TRIGGER IF EXISTS sales_need_open_shift');
+  db.exec(`CREATE TRIGGER sales_need_open_shift
+             BEFORE INSERT ON sales
+             WHEN NOT EXISTS (
+               SELECT 1 FROM shifts s
+                WHERE s.id = NEW.shift_id
+                  AND (
+                    (s.status = 'open'
+                     AND (NEW.synced_offline = 0
+                          OR julianday(NEW.created_at) >= julianday(s.opened_at) - (5.0 / 1440)))
+                    OR (NEW.synced_offline = 1
+                        AND s.closed_at IS NOT NULL
+                        AND julianday(NEW.created_at) >= julianday(s.opened_at)
+                        AND julianday(NEW.created_at) <= julianday(s.closed_at))
+                  )
+             )
+             BEGIN SELECT RAISE(ABORT, 'shift_not_open'); END`);
+
   // v2: المرتجعات بقت idempotent — نفس client_uuid ميعملش مرتجعين
   if (!cols('returns').includes('client_uuid')) {
     db.exec('ALTER TABLE returns ADD COLUMN client_uuid TEXT');

@@ -3,6 +3,7 @@
 //  ١) test/verify.mjs           (الشكل القديم — 61 فحص)
 //  ٢) test/verify-v2.mjs        (v2 — snapshot/دلتا/بحث/صفحات/رفض الإقلاع)
 //  ٣) test/verify-qa-fixes.mjs  (إصلاحات مراجعة QA الأولى)
+//  ٤) test/verify-f3-offline-shift.mjs (البيع الأوفلاين على الوردية الصح + رفض التواريخ الغلط)
 //  ٤) test/verify-hardening.mjs (تصلّيب: أرقام عربية، CSRF، throttle، 413، idempotency)
 //  ٥) test/fuzz-paths.mjs       (فَز المسارات — لازم كل الردود 2xx/4xx)
 //  ٦) test/check-docs.mjs       (تطابق التوثيق مع الكود — مفيش سيرفر)

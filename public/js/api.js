@@ -117,6 +117,7 @@ export function queueSale(payload) {
   const item = {
     client_uuid: payload.client_uuid || uid(),
     created_at: new Date().toISOString(),
+    shift_id: payload.shift_id ?? null,   // الوردية اللي البيع حصل فيها، مش اللي هتكون مفتوحة وقت المزامنة
     payment_method: payload.payment_method,
     customer_id: payload.customer_id ?? null,
     tendered_piasters: payload.tendered_piasters ?? null,
@@ -148,6 +149,7 @@ export async function syncOutbox({ silent = true } = {}) {
           body: {
             client_uuid: item.client_uuid,
             created_at: item.created_at,
+            shift_id: item.shift_id ?? undefined,
             offline: true,
             payment_method: item.payment_method,
             customer_id: item.customer_id,
