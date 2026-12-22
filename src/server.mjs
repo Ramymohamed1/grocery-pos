@@ -8,6 +8,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 import { openDb, tx, all, get, run, nextProductId, reserveDeletedProductId, ensureNameSearch,
@@ -42,8 +43,11 @@ const ALLOW_EPHEMERAL = process.env.POS_ALLOW_EPHEMERAL === '1';
 // وضع الديمو: نسخة بتتفرج عليها، مش محل شغال. لازم يتقال صريح في الشاشة،
 // والبيانات بتتصفّر كل مدة — قبل التصفير بناخد نسخة، فمفيش حاجة بتضيع بلا رجعة.
 const DEMO = process.env.POS_DEMO === '1';
-const DEMO_RESET_HOURS = Math.max(1, Number(process.env.POS_DEMO_RESET_HOURS || 24));
-const DEMO_NOTE = 'نسخة تجريبية: البيانات بتتصفّر ومش بيانات محل حقيقي.';
+// 0 = مفيش تصفير تلقائي (الافتراضي): مفيش داتا بتتمسح من غير طلب صريح من المدير
+const DEMO_RESET_HOURS = Math.max(0, Number(process.env.POS_DEMO_RESET_HOURS || 0));
+const DEMO_NOTE = DEMO_RESET_HOURS
+  ? `نسخة تجريبية: البيانات بتتصفّر كل ${DEMO_RESET_HOURS} ساعة، ومش بيانات محل حقيقي.`
+  : 'نسخة تجريبية للتجربة بس: مش بيانات محل حقيقي، ومفيش دفع حقيقي.';
 const DB_ENV = (process.env.POS_DB || '').trim();
 const DB_ABS = path.resolve(DB_ENV || path.join(ROOT, 'data', 'pos.db'));
 
@@ -859,6 +863,7 @@ route('POST', '/api/admin/backup', async ({ user }) => {
 // --- تصفير الديمو -----------------------------------------------------------
 // بيتنفّذ عند الإقلاع لو الوضع ديمو والموعد فات: نسخة أولًا، بعدها إعادة تجهيز.
 function demoResetDue() {
+  if (!DEMO_RESET_HOURS) return false;   // التصفير التلقائي مقفول
   const row = get(db, "SELECT value FROM settings WHERE key = 'demo_reset_at'");
   if (!row) return true;
   const ageHours = (Date.now() - Date.parse(row.value)) / 3600000;
@@ -881,7 +886,11 @@ function demoReset(reason = 'scheduled') {
 if (DEMO && demoResetDue()) {
   try { demoReset('boot'); } catch (err) { console.error('⚠️  تصفير الديمو فشل:', err && err.message); }
 }
-if (DEMO) console.log(`      🧪 وضع الديمو شغال — البيانات بتتصفّر كل ${DEMO_RESET_HOURS} ساعة.`);
+if (DEMO) {
+  console.log(DEMO_RESET_HOURS
+    ? `      🧪 وضع الديمو شغال — تصفير تلقائي كل ${DEMO_RESET_HOURS} ساعة (بنسخة قبلها).`
+    : '      🧪 وضع الديمو شغال — مفيش تصفير تلقائي؛ التصفير بطلب من المدير وبنسخة قبله.');
+}
 
 route('POST', '/api/admin/demo-reset', ({ user }) => {
   if (!DEMO) throw new ApiError(409, 'not_demo', 'ده مش وضع ديمو.');
@@ -1643,6 +1652,35 @@ route('POST', '/api/auth/login', ({ body, req }) => {
   const user = { id: u.id, username: u.username, display_name: u.display_name, role: u.role };
   audit(db, { user, action: 'login', entity: 'user', entityId: u.id, ip });
   return { user, expires_at: s.expiresAt, _cookie: sessionCookie(req, s.token, s.maxAgeSeconds) };
+});
+
+// دخول الديمو: POST بس، وبيشتغل في وضع الديمو فقط.
+// GET على المسار ده بياخد 405 من جدول المسارات — مفيش رابط بيسجّل حد بالغلط.
+const demoLogins = new Map();   // ip -> {count, since}
+const DEMO_LOGINS_PER_HOUR = 30;
+route('POST', '/api/auth/demo', ({ req }) => {
+  if (!DEMO) throw new ApiError(404, 'not_found', 'مفيش وضع ديمو على النسخة دي.');
+  const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
+  const now = Date.now();
+  const rec = demoLogins.get(ip);
+  if (!rec || now - rec.since > 3600000) demoLogins.set(ip, { count: 1, since: now });
+  else if (++rec.count > DEMO_LOGINS_PER_HOUR) {
+    throw new ApiError(429, 'too_many_demo_logins', 'دخلت الديمو كتير من الشبكة دي. جرّب بعد شوية.');
+  }
+
+  let u = get(db, "SELECT * FROM users WHERE username = 'demo'");
+  if (!u) {
+    // كلمة سر عشوائية مش معروفة لحد: الحساب ده بيتفتح من الباب ده بس
+    const hash = hashPassword(randomUUID());
+    run(db, `INSERT INTO users (username, display_name, password_hash, role, is_active, created_at)
+             VALUES ('demo', ?, ?, 'manager', 1, ?)`, 'زائر (ديمو)', hash, nowIso());
+    u = get(db, "SELECT * FROM users WHERE username = 'demo'");
+  }
+  const s = createSession(db, u.id);
+  run(db, 'UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), u.id);
+  const user = { id: u.id, username: u.username, display_name: u.display_name, role: u.role };
+  audit(db, { user, action: 'demo_login', entity: 'user', entityId: u.id, ip });
+  return { user, demo: true, note: DEMO_NOTE, expires_at: s.expiresAt, _cookie: sessionCookie(req, s.token, s.maxAgeSeconds) };
 });
 
 route('POST', '/api/auth/logout', ({ req }) => {

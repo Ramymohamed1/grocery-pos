@@ -51,7 +51,7 @@ async function requireLogin() {
         <label class="field"><span>كلمة السر</span>
           <input id="loginPass" class="input" type="password" autocomplete="current-password"></label>
         <div id="loginErr" style="color:var(--danger);min-height:18px;font-size:13px"></div>`,
-      footer: '<button class="btn btn-primary" id="loginBtn" style="flex:1">دخول</button>',
+      footer: `${me.demo ? '<button class="btn" id="demoBtn" style="flex:1">دخول الديمو</button>' : ''}<button class="btn btn-primary" id="loginBtn" style="flex:1">دخول</button>`,
       dismissible: false,
       onMount(wrap) {
         const userEl = wrap.querySelector('#loginUser');
@@ -73,6 +73,23 @@ async function requireLogin() {
           }
         };
         btn.addEventListener('click', go);
+        // الديمو بيدخل بـPOST — مفيش رابط ولا GET بيسجّل حد
+        const demoBtn = wrap.querySelector('#demoBtn');
+        if (demoBtn) {
+          demoBtn.addEventListener('click', async () => {
+            demoBtn.disabled = true;
+            errEl.textContent = '';
+            try {
+              const res = await api('/api/auth/demo', { method: 'POST', body: {} });
+              state.user = res.user;
+              wrap.remove();
+              resolve();
+            } catch (e) {
+              demoBtn.disabled = false;
+              errEl.textContent = e.message || 'دخول الديمو فشل';
+            }
+          });
+        }
         wrap.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
         setTimeout(() => userEl.focus(), 60);
       },
@@ -267,7 +284,10 @@ export async function refreshState() {
     const pmEl = $('#printMode');
     if (pmEl) pmEl.value = cache.shop().print_mode || 'none';
     const banner = $('#demoBanner');
-    if (banner) banner.hidden = !st.demo;
+    if (banner) {
+      banner.hidden = !st.demo;
+      if (st.demo && st.demo_note) banner.textContent = st.demo_note;
+    }
     updateShiftChip();
     updateNetChip();
   } catch (err) {
