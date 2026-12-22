@@ -14,6 +14,7 @@ import { openDb, tx, all, get, run, nextProductId, reserveDeletedProductId, ensu
          registerBoot, metaState, SCHEMA_VERSION } from './db.mjs';
 import { nowIso, cairoDayRange, todayCairo, fmtCairo, TZ } from './time.mjs';
 import { seedIfEmpty } from './seed.mjs';
+import { uploadBackup, offsiteConfig } from './offsite.mjs';
 import { hashPassword, verifyPassword, createSession, sessionUser, destroySession, purgeExpiredSessions,
          roleCan, ROLES, loginBlocked, noteLoginFailure, clearLoginFailures, audit } from './auth.mjs';
 import { normalize_ar, searchTokens, NORMALIZER_VERSION, toAsciiDigits, toAsciiNumber } from './normalize.mjs';
@@ -787,7 +788,25 @@ function backupNow(reason = 'manual') {
     throw new ApiError(500, 'backup_unverified', `النسخة الاحتياطية مش سليمة (${integrity}).`);
   }
   pruneBackups();
-  return { file: name, bytes, integrity, sales, products, at: nowIso() };
+  const rec = { file: name, bytes, integrity, sales, products, at: nowIso() };
+
+  // النسخة اللي برّه الجهاز: لو الإعداد موجود بترفع، ولو مش موجود بتتحط علامة واضحة
+  const cfg = offsiteConfig();
+  if (!cfg.configured) {
+    if (!backupNow._warned) {
+      backupNow._warned = true;
+      console.warn(`      ⚠️  مفيش نسخة برّه الجهاز (${cfg.missing.join(', ')}) — النسخ محلي بس.`);
+    }
+    rec.offsite = { skipped: true, reason: 'not_configured' };
+  } else {
+    rec.offsite = { pending: true };
+    // الوعد محفوظ مش عشان يتحسب تاني، عشان اللي عايز يستنى يقدر يستنى نفس الرفع
+    const p = uploadBackup(target)
+      .then((r) => { rec.offsite = r; if (!r.ok) console.error('⚠️  رفع النسخة برّه فشل:', r.reason); return r; })
+      .catch((e) => { rec.offsite = { ok: false, reason: String(e && e.message) }; return rec.offsite; });
+    Object.defineProperty(rec, '_offsitePromise', { value: p, enumerable: false });
+  }
+  return rec;
 }
 
 function listBackups() {
@@ -808,12 +827,18 @@ function pruneBackups() {
   return files.length;
 }
 
-route('GET', '/api/admin/backups', () => ({
-  dir: BACKUP_DIR, keep: BACKUP_KEEP, count: listBackups().length, backups: listBackups(),
-}));
+route('GET', '/api/admin/backups', () => {
+  const cfg = offsiteConfig();
+  return {
+    dir: BACKUP_DIR, keep: BACKUP_KEEP, count: listBackups().length, backups: listBackups(),
+    offsite: { configured: cfg.configured, missing: cfg.missing, endpoint: cfg.configured ? cfg.endpoint : null, bucket: cfg.configured ? cfg.bucket : null, prefix: cfg.prefix },
+  };
+});
 
-route('POST', '/api/admin/backup', ({ user }) => {
+route('POST', '/api/admin/backup', async ({ user }) => {
   const b = backupNow('manual');
+  // في الطلب اليدوي بنستنى نفس الرفع اللي بدأ خلاص — مش بنرفع تاني
+  if (b._offsitePromise) b.offsite = await b._offsitePromise;
   audit(db, { user, action: 'backup', entity: 'db', entityId: b.file, details: { bytes: b.bytes, sales: b.sales } });
   return { backup: b, keep: BACKUP_KEEP, count: listBackups().length };
 });
