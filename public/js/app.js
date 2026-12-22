@@ -45,6 +45,7 @@ async function requireLogin() {
     openModal({
       title: 'تسجيل الدخول',
       body: `
+        ${me.demo ? `<div style="background:#8a4b00;color:#fff;font-weight:700;font-size:13px;padding:8px 12px;border-radius:8px;margin-bottom:12px">${escapeHtml(me.demo_note || 'نسخة تجريبية: البيانات بتتصفّر ومش بيانات محل حقيقي.')}</div>` : ''}
         <label class="field"><span>اسم المستخدم</span>
           <input id="loginUser" class="input" autocomplete="username" autocapitalize="none"></label>
         <label class="field"><span>كلمة السر</span>
@@ -265,6 +266,8 @@ export async function refreshState() {
     }
     const pmEl = $('#printMode');
     if (pmEl) pmEl.value = cache.shop().print_mode || 'none';
+    const banner = $('#demoBanner');
+    if (banner) banner.hidden = !st.demo;
     updateShiftChip();
     updateNetChip();
   } catch (err) {

@@ -1200,3 +1200,22 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
   .inv-cards { display: flex; }
   .inv-pager { justify-content: space-between; }
 }
+
+/* ---------------------------------------------------------------------------
+   شريط الديمو: باين في كل الشاشات، ومش بيتقفل — نسخة تجريبية تفضل تجريبية
+   --------------------------------------------------------------------------- */
+#demoBanner {
+  position: sticky;
+  top: 0;
+  z-index: 80;
+  background: #8a4b00;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.5;
+  padding: 7px 14px;
+  text-align: center;
+  letter-spacing: 0.2px;
+}
+#demoBanner[hidden] { display: none; }
+[data-theme="dark"] #demoBanner { background: #a85c00; }

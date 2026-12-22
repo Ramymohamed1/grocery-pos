@@ -39,6 +39,11 @@ const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const DATA_DIR = process.env.POS_DATA_DIR || '/var/data';
 const IS_PROD = process.env.NODE_ENV === 'production';
 const ALLOW_EPHEMERAL = process.env.POS_ALLOW_EPHEMERAL === '1';
+// وضع الديمو: نسخة بتتفرج عليها، مش محل شغال. لازم يتقال صريح في الشاشة،
+// والبيانات بتتصفّر كل مدة — قبل التصفير بناخد نسخة، فمفيش حاجة بتضيع بلا رجعة.
+const DEMO = process.env.POS_DEMO === '1';
+const DEMO_RESET_HOURS = Math.max(1, Number(process.env.POS_DEMO_RESET_HOURS || 24));
+const DEMO_NOTE = 'نسخة تجريبية: البيانات بتتصفّر ومش بيانات محل حقيقي.';
 const DB_ENV = (process.env.POS_DB || '').trim();
 const DB_ABS = path.resolve(DB_ENV || path.join(ROOT, 'data', 'pos.db'));
 
@@ -851,6 +856,40 @@ route('POST', '/api/admin/backup', async ({ user }) => {
   return { backup: b, keep: BACKUP_KEEP, count: listBackups().length };
 });
 
+// --- تصفير الديمو -----------------------------------------------------------
+// بيتنفّذ عند الإقلاع لو الوضع ديمو والموعد فات: نسخة أولًا، بعدها إعادة تجهيز.
+function demoResetDue() {
+  const row = get(db, "SELECT value FROM settings WHERE key = 'demo_reset_at'");
+  if (!row) return true;
+  const ageHours = (Date.now() - Date.parse(row.value)) / 3600000;
+  return !Number.isFinite(ageHours) || ageHours >= DEMO_RESET_HOURS;
+}
+
+function demoReset(reason = 'scheduled') {
+  const hadData = get(db, 'SELECT COUNT(*) AS n FROM sales').n > 0;
+  let snapshot = null;
+  if (hadData) {
+    try { snapshot = backupNow(`demo-reset-${reason}`); }
+    catch (err) { console.error('⚠️  نسخة قبل تصفير الديمو فشلت:', err && err.message); }
+  }
+  const seeded = seedIfEmpty(db, { force: true });
+  run(db, "INSERT OR REPLACE INTO settings (key, value) VALUES ('demo_reset_at', ?)", nowIso());
+  console.log(`      🔄 تصفير الديمو (${reason}): ${seeded.products} صنف · نسخة قبل التصفير: ${snapshot ? snapshot.file : 'مفيش داتا'}`);
+  return { seeded: seeded.products, snapshot: snapshot ? snapshot.file : null };
+}
+
+if (DEMO && demoResetDue()) {
+  try { demoReset('boot'); } catch (err) { console.error('⚠️  تصفير الديمو فشل:', err && err.message); }
+}
+if (DEMO) console.log(`      🧪 وضع الديمو شغال — البيانات بتتصفّر كل ${DEMO_RESET_HOURS} ساعة.`);
+
+route('POST', '/api/admin/demo-reset', ({ user }) => {
+  if (!DEMO) throw new ApiError(409, 'not_demo', 'ده مش وضع ديمو.');
+  const r = demoReset('manual');
+  audit(db, { user, action: 'demo_reset', entity: 'shop', entityId: null, details: { products: r.seeded, snapshot: r.snapshot } });
+  return { ok: true, ...r, note: DEMO_NOTE };
+});
+
 // تنزيل نسخة بعينها — بس ملفات النسخ اللي في الفهرس، مفيش مسارات من العميل
 route('GET', '/api/admin/backup/:file', ({ params }) => {
   const file = String(params.file || '');
@@ -927,6 +966,8 @@ route('GET', '/api/state', ({ user }) => {
     // المستخدم المسجّل هو اللي اسمه يظهر على الترويسة والفاتورة؛
     // الإعداد بيفضل للوضع المفتوح (تطوير من غير مستخدمين).
     cashier_name: user ? String(user.display_name || user.username).slice(0, 80) : getSetting('cashier_name', 'الكاشير'),
+    demo: DEMO,
+    demo_note: DEMO ? DEMO_NOTE : null,
     shop_name: getSetting('shop_name', 'بقالة النور'),
     shop_phone: getSetting('shop_phone', ''),
     print_mode: getSetting('print_mode', 'none'),
@@ -1613,7 +1654,7 @@ route('POST', '/api/auth/logout', ({ req }) => {
 
 route('GET', '/api/auth/me', ({ req }) => {
   const user = currentUser(req);
-  return { user: user || null, auth_required: AUTH_ENFORCED };
+  return { user: user || null, auth_required: AUTH_ENFORCED, demo: DEMO, demo_note: DEMO ? DEMO_NOTE : null };
 });
 
 // --- users (manager only) ---
@@ -1699,6 +1740,7 @@ const PERM_BY_ROUTE = {
   'GET /api/report/daily': 'manage',
   'GET /api/admin/health': 'manage',
   'GET /api/admin/backups': 'manage',
+  'POST /api/admin/demo-reset': 'manage',
   'POST /api/admin/backup': 'manage',
   'GET /api/admin/backup/:file': 'manage',
   'GET /api/users': 'manage',
