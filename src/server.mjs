@@ -8,6 +8,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 
 import { openDb, tx, all, get, run, nextProductId, reserveDeletedProductId, ensureNameSearch,
          registerBoot, metaState, SCHEMA_VERSION } from './db.mjs';
@@ -747,6 +748,85 @@ function route(method, pattern, handler) {
 route('GET', '/api/health', () => ({ ok: true, now: nowIso(), today: todayCairo() }));
 
 // --- حالة النظام (ورا auth) -------------------------------------------------
+// --- النسخ الاحتياطي ---------------------------------------------------------
+// القرص الدائم بيحمي من إعادة التشغيل، مش من الغلط البشري أو تلف الملف.
+// النسخة الاحتياطية نسخة كاملة من الداتابيز في لحظة متسقة، وبتتحقق بعد كتابتها.
+const BACKUP_DIR = process.env.POS_BACKUP_DIR || path.join(path.dirname(DB_ABS), 'backups');
+const BACKUP_KEEP = Math.max(1, Number(process.env.POS_BACKUP_KEEP || 14));
+// أسماء عربية مسموحة؛ الممنوع بس فاصل مسار أو بادئة نقطة
+const BACKUP_NAME = /^(?!\.)[^/\\]+\.db$/;
+
+function shopSlug() {
+  const raw = String(getSetting('shop_name', 'shop') || 'shop');
+  return raw.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'shop';
+}
+
+/** نسخة متسقة (VACUUM INTO) + تحقق فعلي من الملف الناتج قبل ما نعتبره نسخة */
+function backupNow(reason = 'manual') {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const name = `${shopSlug()}-${stamp}-${reason}.db`;
+  const target = path.join(BACKUP_DIR, name);
+  db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+
+  let integrity = 'unknown';
+  let sales = null;
+  let products = null;
+  try {
+    const snap = new DatabaseSync(target, { readOnly: true });
+    integrity = get(snap, 'PRAGMA integrity_check').integrity_check;
+    sales = get(snap, 'SELECT COUNT(*) n FROM sales').n;
+    products = get(snap, 'SELECT COUNT(*) n FROM products').n;
+    snap.close();
+  } catch (err) {
+    integrity = 'unreadable: ' + String(err && err.message).slice(0, 120);
+  }
+  const bytes = fs.statSync(target).size;
+  if (integrity !== 'ok') {
+    // نسخة مش مقروءة أسوأ من مفيش نسخة: بنفشل بصوت عالي وبنحتفظ بالملف للفحص
+    throw new ApiError(500, 'backup_unverified', `النسخة الاحتياطية مش سليمة (${integrity}).`);
+  }
+  pruneBackups();
+  return { file: name, bytes, integrity, sales, products, at: nowIso() };
+}
+
+function listBackups() {
+  let names = [];
+  try { names = fs.readdirSync(BACKUP_DIR).filter((n) => BACKUP_NAME.test(n)); } catch { return []; }
+  return names.sort().reverse().map((file) => {
+    const st = fs.statSync(path.join(BACKUP_DIR, file));
+    return { file, bytes: st.size, at: st.mtime.toISOString() };
+  });
+}
+
+/** الاحتفاظ بآخر N نسخة فقط — القرص في المحل صغير */
+function pruneBackups() {
+  const files = listBackups();
+  for (const old of files.slice(BACKUP_KEEP)) {
+    try { fs.unlinkSync(path.join(BACKUP_DIR, old.file)); } catch { /* مش مشكلة */ }
+  }
+  return files.length;
+}
+
+route('GET', '/api/admin/backups', () => ({
+  dir: BACKUP_DIR, keep: BACKUP_KEEP, count: listBackups().length, backups: listBackups(),
+}));
+
+route('POST', '/api/admin/backup', ({ user }) => {
+  const b = backupNow('manual');
+  audit(db, { user, action: 'backup', entity: 'db', entityId: b.file, details: { bytes: b.bytes, sales: b.sales } });
+  return { backup: b, keep: BACKUP_KEEP, count: listBackups().length };
+});
+
+// تنزيل نسخة بعينها — بس ملفات النسخ اللي في الفهرس، مفيش مسارات من العميل
+route('GET', '/api/admin/backup/:file', ({ params }) => {
+  const file = String(params.file || '');
+  if (!BACKUP_NAME.test(file) || !listBackups().some((b) => b.file === file)) {
+    throw new ApiError(404, 'not_found', 'النسخة دي مش موجودة.');
+  }
+  return { _file: path.join(BACKUP_DIR, file), _download: file };
+});
+
 route('GET', '/api/admin/health', () => {
   let size = null;
   let mtime = null;
@@ -1343,7 +1423,11 @@ route('POST', '/api/shifts/close', ({ body }) => {
   run(db, `UPDATE shifts SET closed_at = ?, counted_cash_piasters = ?, expected_cash_piasters = ?,
                              difference_piasters = ?, status = 'closed' WHERE id = ?`,
     closedAt, counted, expected, counted - expected, sh.id);
-  return { shift: shiftView(get(db, 'SELECT * FROM shifts WHERE id = ?', sh.id)) };
+  // نسخة عند إقفال الوردية: ده الوقت اللي اليوم بيتقفل فيه والفلوس بتتعد
+  let backup = null;
+  try { backup = backupNow('shift-close'); }
+  catch (err) { console.error('⚠️  النسخة الاحتياطية فشلت بعد إقفال الوردية:', err && err.message); }
+  return { shift: shiftView(get(db, 'SELECT * FROM shifts WHERE id = ?', sh.id)), backup };
 });
 
 // --- serials + settings + price history ------------------------------------
@@ -1581,6 +1665,9 @@ const PERM_BY_ROUTE = {
   'GET /api/price-history': 'manage',
   'GET /api/report/daily': 'manage',
   'GET /api/admin/health': 'manage',
+  'GET /api/admin/backups': 'manage',
+  'POST /api/admin/backup': 'manage',
+  'GET /api/admin/backup/:file': 'manage',
   'GET /api/users': 'manage',
   'POST /api/users': 'manage',
   'PUT /api/users/:id': 'manage',
@@ -1724,6 +1811,20 @@ function noteAuthFailure(key, now) {
       if (stale) authBuckets.delete(k);
     }
   }
+    if (result && result._file) {
+      // تنزيل نسخة احتياطية كملف — المسار جاي من فهرس النسخ، مش من العميل
+      const f = result._file; const dl = result._download;
+      delete result._file; delete result._download;
+      res.writeHead(200, {
+        'content-type': 'application/vnd.sqlite3',
+        'content-length': fs.statSync(f).size,
+        // اسم عربي في الهيدر لازم يتبعت بصيغة RFC 5987، وإلا بيتحول رموز غريبة
+        'content-disposition': `attachment; filename="backup.db"; filename*=UTF-8''${encodeURIComponent(dl)}`,
+        'cache-control': 'no-store',
+      });
+      fs.createReadStream(f).pipe(res);
+      return;
+    }
 }
 
 function clearAuthBucket(key) {
