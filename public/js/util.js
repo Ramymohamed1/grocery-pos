@@ -103,7 +103,7 @@ export function toast(message, kind = 'ok', ms = 2600) {
 // ---------------------------------------------------------------- modal ----
 let modalCloser = null;
 
-export function openModal({ title, body, footer, wide = false, onMount, onClose }) {
+export function openModal({ title, body, footer, wide = false, dismissible = true, onMount, onClose }) {
   closeModal();
   const root = $('#modalRoot');
   const wrap = document.createElement('div');
@@ -112,7 +112,7 @@ export function openModal({ title, body, footer, wide = false, onMount, onClose 
     <div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
       <div class="modal-head">
         <h3>${escapeHtml(title)}</h3>
-        <button class="modal-close" data-close aria-label="إغلاق">✕</button>
+        ${dismissible ? '<button class="modal-close" data-close aria-label="إغلاق">✕</button>' : ''}
       </div>
       <div class="modal-body">${body || ''}</div>
       ${footer ? `<div class="modal-foot">${footer}</div>` : ''}
@@ -126,9 +126,10 @@ export function openModal({ title, body, footer, wide = false, onMount, onClose 
     if (onClose) onClose();
   };
   function onKey(e) {
-    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    if (e.key === 'Escape') { e.stopPropagation(); if (dismissible) close(); }
   }
   wrap.addEventListener('click', (e) => {
+    if (!dismissible) return;
     if (e.target === wrap) close();
     if (e.target.closest('[data-close]')) close();
   });

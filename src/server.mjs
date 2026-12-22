@@ -800,7 +800,7 @@ route('GET', '/api/admin/health', () => {
 });
 
 
-route('GET', '/api/state', () => {
+route('GET', '/api/state', ({ user }) => {
   const sh = openShift();
   const low = get(db, 'SELECT COUNT(*) n FROM products WHERE is_active = 1 AND stock_milli <= min_stock_milli').n;
   const today = dailyReport(todayCairo());
@@ -811,7 +811,9 @@ route('GET', '/api/state', () => {
     today_sales_piasters: today.sales.net_piasters,
     today_sales_count: today.sales.count,
     pending_credit_piasters: get(db, 'SELECT COALESCE(SUM(amount_piasters),0) v FROM credit_ledger').v,
-    cashier_name: getSetting('cashier_name', 'الكاشير'),
+    // المستخدم المسجّل هو اللي اسمه يظهر على الترويسة والفاتورة؛
+    // الإعداد بيفضل للوضع المفتوح (تطوير من غير مستخدمين).
+    cashier_name: user ? String(user.display_name || user.username).slice(0, 80) : getSetting('cashier_name', 'الكاشير'),
     shop_name: getSetting('shop_name', 'بقالة النور'),
     shop_phone: getSetting('shop_phone', ''),
     print_mode: getSetting('print_mode', 'none'),
@@ -1026,7 +1028,7 @@ function assertBarcodeFree(barcode, excludeId = null) {
   }
 }
 
-route('POST', '/api/products', ({ body }) => {
+route('POST', '/api/products', ({ body, user }) => {
   const p = productPayload(body);
   const now = nowIso();
   assertBarcodeFree(p.barcode);
@@ -1042,13 +1044,13 @@ route('POST', '/api/products', ({ body }) => {
     replaceTiers(id, body.tiers);
     if (p.stock > 0) {
       run(db, `INSERT INTO stock_adjustments (product_id, created_at, delta_milli, reason, actor)
-               VALUES (?,?,?,?,?)`, id, now, p.stock, 'رصيد افتتاحي', actorName(body));
+               VALUES (?,?,?,?,?)`, id, now, p.stock, 'رصيد افتتاحي', actorName(body, user));
     }
     return { product: stripInternal(getProduct(id)), tiers: all(db, 'SELECT * FROM product_tiers WHERE product_id = ?', id) };
   });
 });
 
-route('PUT', '/api/products/:id', ({ params, body }) => {
+route('PUT', '/api/products/:id', ({ params, body, user }) => {
   const id = needInt(params.id, 'id', { min: 1 });
   const existing = getProduct(id);
   if (!existing) throw new ApiError(404, 'not_found', 'الصنف غير موجود.');
@@ -1062,7 +1064,7 @@ route('PUT', '/api/products/:id', ({ params, body }) => {
     }
   }
   const p = productPayload(body, existing);
-  const who = actorName(body);
+  const who = actorName(body, user);
   assertBarcodeFree(p.barcode, id);
   return tx(db, () => {
     // سجل تغيير السعر: مين غيّره وامتى وقبل وبعد
@@ -1107,7 +1109,7 @@ route('DELETE', '/api/products/:id', ({ params }) => {
   });
 });
 
-route('POST', '/api/products/:id/adjust', ({ params, body }) => {
+route('POST', '/api/products/:id/adjust', ({ params, body, user }) => {
   const id = needInt(params.id, 'id', { min: 1 });
   const p = getProduct(id);
   if (!p) throw new ApiError(404, 'not_found', 'الصنف غير موجود.');
@@ -1125,7 +1127,7 @@ route('POST', '/api/products/:id/adjust', ({ params, body }) => {
   if (p.stock_milli + delta < 0) throw bad('negative_stock', 'التسوية هتخلي المخزون بالسالب.');
   return tx(db, () => {
     run(db, 'INSERT INTO stock_adjustments (product_id, created_at, delta_milli, reason, actor) VALUES (?,?,?,?,?)',
-      id, nowIso(), delta, reason, actorName(body));
+      id, nowIso(), delta, reason, actorName(body, user));
     run(db, 'UPDATE products SET stock_milli = stock_milli + ?, updated_at = ? WHERE id = ?', delta, nowIso(), id);
     return { product: stripInternal(getProduct(id)) };
   });
@@ -1324,11 +1326,11 @@ route('GET', '/api/shifts', () => {
   return { count: rows.length, shifts: rows.map(shiftView) };
 });
 
-route('POST', '/api/shifts/open', ({ body }) => {
+route('POST', '/api/shifts/open', ({ body, user }) => {
   const opening = needInt(body.opening_cash_piasters, 'opening_cash_piasters', { min: 0 });
   if (openShift()) throw new ApiError(409, 'shift_already_open', 'فيه وردية مفتوحة بالفعل. اقفلها الأول.');
   const info = run(db, "INSERT INTO shifts (opened_at, opening_cash_piasters, cashier_name, status) VALUES (?,?,?,'open')",
-    nowIso(), opening, actorName(body));
+    nowIso(), opening, actorName(body, user));
   return { shift: shiftView(get(db, 'SELECT * FROM shifts WHERE id = ?', Number(info.lastInsertRowid))) };
 });
 

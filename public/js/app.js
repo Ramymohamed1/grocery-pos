@@ -30,7 +30,14 @@ export const state = {
 /** مفيش بيانات من غير تسجيل دخول: بنسأل السيرفر مين أنا قبل أي حاجة */
 async function requireLogin() {
   let me = null;
-  try { me = await api('/api/auth/me'); } catch { return; }   // أوفلاين أو سيرفر قديم
+  try {
+    me = await api('/api/auth/me');
+  } catch (err) {
+    // 401 معناها إن الحماية شغالة، فلازم نسأل عن الدخول بدل ما نسيب الشاشة فاضية.
+    // أي حاجة تانية (سيرفر قديم من غير /api/auth/me، أو أوفلاين) معناها نكمل عادي.
+    if (err instanceof ApiError && err.status === 401) me = { auth_required: true, user: null };
+    else return;
+  }
   if (!me || !me.auth_required) return;
   if (me.user) { state.user = me.user; return; }
 
@@ -44,6 +51,7 @@ async function requireLogin() {
           <input id="loginPass" class="input" type="password" autocomplete="current-password"></label>
         <div id="loginErr" style="color:var(--danger);min-height:18px;font-size:13px"></div>`,
       footer: '<button class="btn btn-primary" id="loginBtn" style="flex:1">دخول</button>',
+      dismissible: false,
       onMount(wrap) {
         const userEl = wrap.querySelector('#loginUser');
         const passEl = wrap.querySelector('#loginPass');
@@ -71,6 +79,27 @@ async function requireLogin() {
   });
 }
 
+/**
+ * شريط المستخدم: إظهار زر الخروج، وإخفاء تابات المدير عن الكاشير.
+ * ده تجميل للواجهة بس — السيرفر هو اللي بيرفض فعلًا (403 + سطر في سجل التدقيق).
+ */
+function wireUserChrome() {
+  const role = state.user && state.user.role;
+  for (const view of ['products', 'report']) {
+    const tab = $(`.tab[data-view="${view}"]`);
+    if (tab && role && role !== 'manager') tab.hidden = true;
+  }
+  const out = $('#logoutBtn');
+  if (!out) return;
+  out.hidden = !state.user;
+  out.addEventListener('click', async () => {
+    out.disabled = true;
+    try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch { /* بنخرج محليًا على أي حال */ }
+    state.user = null;
+    location.reload();
+  });
+}
+
 // ------------------------------------------------------------------- boot ---
 async function boot() {
   await requireLogin();
@@ -85,6 +114,7 @@ async function boot() {
     localStorage.setItem(CASHIER_KEY, state.cashier);
   }
   $('#cashierName').textContent = state.cashier;
+  wireUserChrome();
 
   // وضع الطباعة: افتراضي «بدون» — المحل اللي معندوش طابعة ميتعبش
   const pm = $('#printMode');
@@ -228,7 +258,8 @@ export async function refreshState() {
       });
     }
     if (st.cashier_name) {
-      state.cashier = st.cashier_name;
+      // المستخدم المسجّل بيغلب اسم الإعداد، وإلا الترويسة بتورّي اسم قديم
+      state.cashier = (state.user && (state.user.display_name || state.user.username)) || st.cashier_name;
       localStorage.setItem(CASHIER_KEY, st.cashier_name);
       $('#cashierName').textContent = st.cashier_name;
     }
