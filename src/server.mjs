@@ -763,7 +763,7 @@ const BUILD = {
   node: process.version,
   schema_version: SCHEMA_VERSION,
 };
-route('GET', '/api/health', () => ({ ok: true, now: nowIso(), today: todayCairo(), build: BUILD }));
+route('GET', '/api/health', () => ({ ok: true, now: nowIso(), today: todayCairo(), commit: BUILD.commit, build: BUILD }));
 
 // --- حالة النظام (ورا auth) -------------------------------------------------
 // --- النسخ الاحتياطي ---------------------------------------------------------
@@ -1623,7 +1623,19 @@ if (userCount() === 0) {
 }
 
 /** auth بيتفعّل أول ما يبقى فيه مستخدم. الإنتاج مش بيقوم من غير مستخدم. */
-const AUTH_ENFORCED = userCount() > 0 || process.env.POS_REQUIRE_AUTH === '1';
+// Auth is enforced whenever accounts exist, in demo/production, or when
+// explicitly required. Evaluated per request so creating the first manager
+// immediately closes anonymous access without a restart.
+function authEnforced() {
+  return DEMO || process.env.NODE_ENV === 'production' || process.env.POS_REQUIRE_AUTH === '1' || userCount() > 0;
+}
+const PUBLIC_ROUTES = new Set([
+  'GET /api/health',
+  'POST /api/auth/login',
+  'POST /api/auth/demo',
+  'GET /api/auth/me',
+  'POST /api/auth/logout',
+]);
 
 function currentUser(req) {
   return sessionUser(db, cookies(req)[COOKIE]);
@@ -2160,7 +2172,14 @@ const server = http.createServer(async (req, res) => {
       bodyRead = true;
       body = await readBody(req);
     }
-    const callHandler = () => matched.route.handler({ params, query: url.searchParams, body, req });
+    const user = currentUser(req);
+      const routeKey = `${req.method} ${matched.route.pattern}`;
+      if (!PUBLIC_ROUTES.has(routeKey) && authEnforced()) {
+        if (!user) throw new ApiError(401, 'not_authenticated', 'Login required.');
+        if (DEMO && user.username === 'demo' && /^\/api\/(users|backups|audit)(\/|$)/.test(matched.route.pattern)) throw new ApiError(403, 'forbidden', 'Not available in demo.');
+        if (matched.route.perm && !roleCan(user.role, matched.route.perm)) { audit(db, { user, action: 'forbidden', entity: 'route', entityId: routeKey, ip: req.socket && req.socket.remoteAddress }); throw new ApiError(403, 'forbidden', 'Insufficient role.'); }
+      }
+      const callHandler = () => matched.route.handler({ params, query: url.searchParams, body, req, user });
     const result = STATE_CHANGING.has(req.method)
       ? runIdempotent(req, req.method, pathname, body, callHandler)
       : await callHandler();
@@ -2175,7 +2194,16 @@ const server = http.createServer(async (req, res) => {
       res.end(data);
       return;
     }
-    sendJson(res, 200, await result);
+    const payload = await result;
+      if (payload && typeof payload === 'object' && payload._cookie) {
+        res.setHeader('set-cookie', payload._cookie);
+        delete payload._cookie;
+      }
+      if (user && req.method !== 'GET' && !matched.route.pattern.startsWith('/api/auth/')) {
+        const sale = payload && (payload.sale || payload.invoice || payload);
+        audit(db, { user, action: `${req.method.toLowerCase()} ${matched.route.pattern}`, entity: matched.route.pattern.split('/')[2] || 'api', entityId: (payload && payload.id) || params.id || null, details: { shift_id: sale && sale.shift_id, total_piasters: sale && (sale.total_piasters ?? (sale.total != null ? Math.round(sale.total * 100) : undefined)) }, ip: req.socket && req.socket.remoteAddress });
+      }
+      sendJson(res, 200, payload);
   } catch (err) {
     const mapped = mapSqliteError(err);
     if (mapped instanceof ApiError) {

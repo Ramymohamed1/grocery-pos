@@ -282,6 +282,6 @@
 
 وأي كود بيبدأ بـ`invalid_` أو `missing_` معناه حقل غلط أو ناقص، والحالة 400.
 
-Error codes: shift_not_found, no_shift_for_time, backup_unverified, not_demo, invalid_credentials, too_many_demo_logins, duplicate_username, invalid_created_at, sale_in_future, sale_too_old, missing_credentials, invalid_username, invalid_role, invalid_password.
+Error codes: shift_not_found, no_shift_for_time, backup_unverified, not_demo, invalid_credentials, too_many_demo_logins, duplicate_username, invalid_created_at, sale_in_future, sale_too_old, missing_credentials, invalid_username, invalid_role, invalid_password, not_authenticated, forbidden.
 
-`shift_not_found` `no_shift_for_time` `backup_unverified` `not_demo` `invalid_credentials` `too_many_demo_logins` `duplicate_username` `invalid_created_at` `sale_in_future` `sale_too_old` `missing_credentials` `invalid_username` `invalid_role` `invalid_password`
+`shift_not_found` `no_shift_for_time` `backup_unverified` `not_demo` `invalid_credentials` `too_many_demo_logins` `duplicate_username` `invalid_created_at` `sale_in_future` `sale_too_old` `missing_credentials` `invalid_username` `invalid_role` `invalid_password` `not_authenticated` `forbidden`
