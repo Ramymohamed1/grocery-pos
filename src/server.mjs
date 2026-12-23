@@ -2140,7 +2140,7 @@ const server = http.createServer(async (req, res) => {
     if (Date.now() - lastDbWriteErrorAt < DB_WRITE_ERROR_WINDOW_MS) {
       return sendJson(res, 503, { ok: false, now: nowIso(), db_write_error: true });
     }
-    return sendJson(res, 200, { ok: true, now: nowIso(), today: todayCairo() });
+    return sendJson(res, 200, { ok: true, now: nowIso(), today: todayCairo(), commit: BUILD.commit, build: BUILD });
   }
   if (!checkAuth(req, res)) return drain();
 

@@ -18,6 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
 const DB_FILE = '/tmp/pos-test-suite.db';
 const PORT = 3310;
+process.env.POS_REQUIRE_AUTH = '0'; // legacy suites run without session auth; verify-auth overrides to '1'
 const BASE = `http://127.0.0.1:${PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
