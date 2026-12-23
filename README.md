@@ -164,7 +164,7 @@ npm install
 
 ### متغيرات البيئة
 
-الأسماء اللي الكود بيقراها: `POS_DB`، `POS_DATA_DIR`، `POS_ALLOW_EPHEMERAL`، `SEED_ON_EMPTY`، `SNAPSHOT_MAX_ROWS`، `POS_AUTH`، `POS_AUTH_MAX_ATTEMPTS`، `POS_AUTH_LOCKOUT_SECONDS`، `PORT`، `HOST`، `NODE_ENV`. التفاصيل والافتراضيات في [جدول الإعدادات](#جدول-الإعدادات).
+الأسماء اللي الكود بيقراها: `POS_DB`، `POS_DATA_DIR`، `POS_ALLOW_ANON, POS_ALLOW_EPHEMERAL`، `SEED_ON_EMPTY`، `SNAPSHOT_MAX_ROWS`، `POS_AUTH`، `POS_AUTH_MAX_ATTEMPTS`، `POS_AUTH_LOCKOUT_SECONDS`، `PORT`، `HOST`، `NODE_ENV`. التفاصيل والافتراضيات في [جدول الإعدادات](#جدول-الإعدادات).
 
 ### التشغيل
 

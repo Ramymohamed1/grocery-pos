@@ -93,7 +93,7 @@ SQLite مش بيقبل تعبير في `VACUUM INTO`.
 | `SNAPSHOT_MAX_ROWS` | `20000` (افتراضي) | سقف ردّ الـsnapshot؛ فوقه 413 وكود `snapshot_too_large` |
 | `NODE_ENV` | `production` | بيقفل الزرع التلقائي وبيفشل بصوت عالي لو القاعدة فاضية |
 | `POS_DATA_DIR` | `/var/data` (افتراضي) | مسار القرص الدائم اللي بيتقارن بيه `POS_DB` في اللوج |
-| `POS_ALLOW_EPHEMERAL` | مش متظبط | لو `1` بيسمح بالتشغيل على مساحة مؤقتة (نفس جهاز الجذر في `st_dev`)، للتطوير والاختبار بس، وممنوع في الإنتاج |
+| `POS_ALLOW_ANON, POS_ALLOW_EPHEMERAL` | مش متظبط | لو `1` بيسمح بالتشغيل على مساحة مؤقتة (نفس جهاز الجذر في `st_dev`)، للتطوير والاختبار بس، وممنوع في الإنتاج |
 | `POS_ALLOW_ANON` | `1` disables session/role enforcement for local tests only; never set in production |
 | `SEED_ON_EMPTY` | مش متظبط | لازم `1` عشان يزرع المحل التجريبي، ومرفوض في الإنتاج |
 
