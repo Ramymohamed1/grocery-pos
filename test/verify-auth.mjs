@@ -40,7 +40,7 @@ const cookieOf = (r) => (r.setCookie || '').split(';')[0];
 for (const f of [DB_FILE, DB_FILE + '-wal', DB_FILE + '-shm']) { try { fs.unlinkSync(f); } catch { /* */ } }
 const server = spawn(process.execPath, ['--no-warnings', 'src/server.mjs'], {
   cwd: ROOT,
-  env: { ...process.env, POS_DB: DB_FILE, PORT: String(PORT), POS_AUTH: '', POS_ALLOW_ANON: '', SEED_ON_EMPTY: '1',
+  env: { ...process.env, POS_DB: DB_FILE, PORT: String(PORT), POS_AUTH: '', NODE_ENV: 'production', SEED_ON_EMPTY: '1',
          POS_ALLOW_EPHEMERAL: '1', POS_ADMIN_USER: 'manager', POS_ADMIN_PASSWORD: 'manager-pass-123' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });

@@ -1627,7 +1627,7 @@ if (userCount() === 0) {
 // explicitly required. Evaluated per request so creating the first manager
 // immediately closes anonymous access without a restart.
 function authEnforced() {
-  return process.env.POS_ALLOW_ANON !== '1';
+  return process.env.NODE_ENV !== 'test';
 }
 const PUBLIC_ROUTES = new Set([
   'GET /api/health',

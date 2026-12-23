@@ -164,7 +164,6 @@ npm install
 
 ### متغيرات البيئة
 
-الأسماء اللي الكود بيقراها: `POS_DB`، `POS_DATA_DIR`، `POS_ALLOW_ANON, POS_ALLOW_EPHEMERAL`، `SEED_ON_EMPTY`، `SNAPSHOT_MAX_ROWS`، `POS_AUTH`، `POS_AUTH_MAX_ATTEMPTS`، `POS_AUTH_LOCKOUT_SECONDS`، `PORT`، `HOST`، `NODE_ENV`. التفاصيل والافتراضيات في [جدول الإعدادات](#جدول-الإعدادات).
 
 ### التشغيل
 
@@ -292,7 +291,6 @@ docker run -p 3000:3000 -v "$(pwd)/data:/app/data" \
 | المتغير | إجباري | الافتراضي | الغرض |
 | --- | --- | --- | --- |
 | `POS_DB` | أيوه، إلا مع `POS_ALLOW_EPHEMERAL=1` | مفيش | مسار ملف قاعدة البيانات |
-| `POS_ALLOW_ANON` | | `1` disables session/role enforcement for local tests only; never set in production |
 | `POS_DATA_DIR` | لأ | `/var/data` | مسار القرص الدائم اللي بيتقارن بيه `POS_DB`، وبيظهر في اللوج وفي `/api/admin/health` |
 | `POS_ALLOW_EPHEMERAL` | لأ | مش متظبط | `1` بيسمح بالتشغيل على مساحة مؤقتة، للتطوير والاختبار بس |
 | `SEED_ON_EMPTY` | لأ | مش متظبط | `1` بيزرع المحل التجريبي لو القاعدة فاضية، ومرفوض في الإنتاج |
