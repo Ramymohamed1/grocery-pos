@@ -136,3 +136,14 @@ SQLite مش بيقبل تعبير في `VACUUM INTO`.
 **تحذير محاسبي:** أرقام الفواتير بتبدأ من ١ تاني بعد التصفير، يعني الفاتورة رقم 5 بعد الضياع مش هي
 نفس الفاتورة رقم 5 اللي كانت قبله. ومنع التكرار بالـ`client_uuid` اللي كان على السيرفر اتمسح برضه،
 فأي فاتورة قديمة تتحاول تتزامن تاني هتتسجل كفاتورة جديدة. راجع الوردية والتقرير قبل ما تعتمد أي أرقام.
+
+- `POS_DEMO`
+- `POS_DEMO_RESET_HOURS`
+- `POS_COMMIT`
+- `RENDER_GIT_COMMIT`
+- `POS_BUILD_AT`
+- `POS_BACKUP_DIR`
+- `POS_BACKUP_KEEP`
+- `POS_ADMIN_USER`
+- `POS_ADMIN_PASSWORD`
+- `POS_REQUIRE_AUTH`
