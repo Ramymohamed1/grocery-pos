@@ -497,6 +497,7 @@ async function doSale({ payment_method, customer_id = null, tendered_piasters = 
     payment_method,
     customer_id,
     tendered_piasters,
+    shift_id: state.shift ? state.shift.id : undefined,
     lines: state.cart.map((l) => ({
       product_id: l.product.id,
       qty_milli: l.qty_milli,

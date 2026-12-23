@@ -18,6 +18,10 @@
 </head>
 <body>
 
+<div id="demoBanner" hidden role="status" aria-live="polite">
+  نسخة تجريبية للتجربة بس — مش بيانات محل حقيقي، ومفيش دفع حقيقي.
+</div>
+
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 9h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -63,6 +67,7 @@
 
     <div class="topmeta">
       <button class="chip" id="cashierChip" title="الكاشير اللي على الوردية"><svg><use href="#i-user"/></svg> <span id="cashierName">الكاشير</span></button>
+      <button class="chip" id="logoutBtn" type="button" hidden title="تسجيل الخروج وتبديل المستخدم"><svg><use href="#i-unlock"/></svg><span>خروج</span></button>
       <button class="chip chip-offline" id="netChip" title="حالة الاتصال"><svg><use href="#i-wifi"/></svg><span id="netText">متصل</span></button>
       <button class="chip" id="shiftChip" data-goto="shift">الوردية: مقفولة</button>
       <button class="iconbtn" id="themeBtn" type="button" aria-label="تبديل الوضع الفاتح والداكن">

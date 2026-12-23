@@ -26,15 +26,113 @@ export const state = {
   catalogServerTime: null,
 };
 
+// ------------------------------------------------------------- login gate ---
+/** مفيش بيانات من غير تسجيل دخول: بنسأل السيرفر مين أنا قبل أي حاجة */
+async function requireLogin() {
+  let me = null;
+  try {
+    me = await api('/api/auth/me');
+  } catch (err) {
+    // 401 معناها إن الحماية شغالة، فلازم نسأل عن الدخول بدل ما نسيب الشاشة فاضية.
+    // أي حاجة تانية (سيرفر قديم من غير /api/auth/me، أو أوفلاين) معناها نكمل عادي.
+    if (err instanceof ApiError && err.status === 401) me = { auth_required: true, user: null };
+    else return;
+  }
+  if (!me || !me.auth_required) return;
+  if (me.user) { state.user = me.user; return; }
+
+  await new Promise((resolve) => {
+    openModal({
+      title: 'تسجيل الدخول',
+      body: `
+        ${me.demo ? `<div style="background:#8a4b00;color:#fff;font-weight:700;font-size:13px;padding:8px 12px;border-radius:8px;margin-bottom:12px">${escapeHtml(me.demo_note || 'نسخة تجريبية: البيانات بتتصفّر ومش بيانات محل حقيقي.')}</div>` : ''}
+        <label class="field"><span>اسم المستخدم</span>
+          <input id="loginUser" class="input" autocomplete="username" autocapitalize="none"></label>
+        <label class="field"><span>كلمة السر</span>
+          <input id="loginPass" class="input" type="password" autocomplete="current-password"></label>
+        <div id="loginErr" style="color:var(--danger);min-height:18px;font-size:13px"></div>`,
+      footer: `${me.demo ? '<button class="btn" id="demoBtn" style="flex:1">دخول الديمو</button>' : ''}<button class="btn btn-primary" id="loginBtn" style="flex:1">دخول</button>`,
+      dismissible: false,
+      onMount(wrap) {
+        const userEl = wrap.querySelector('#loginUser');
+        const passEl = wrap.querySelector('#loginPass');
+        const errEl = wrap.querySelector('#loginErr');
+        const btn = wrap.querySelector('#loginBtn');
+        const go = async () => {
+          errEl.textContent = '';
+          btn.disabled = true;
+          try {
+            const res = await api('/api/auth/login', { method: 'POST', body: { username: userEl.value.trim(), password: passEl.value } });
+            state.user = res.user;
+            wrap.remove();
+            resolve();
+          } catch (e) {
+            btn.disabled = false;
+            errEl.textContent = e.message || 'الدخول فشل';
+            passEl.select();
+          }
+        };
+        btn.addEventListener('click', go);
+        // الديمو بيدخل بـPOST — مفيش رابط ولا GET بيسجّل حد
+        const demoBtn = wrap.querySelector('#demoBtn');
+        if (demoBtn) {
+          demoBtn.addEventListener('click', async () => {
+            demoBtn.disabled = true;
+            errEl.textContent = '';
+            try {
+              const res = await api('/api/auth/demo', { method: 'POST', body: {} });
+              state.user = res.user;
+              wrap.remove();
+              resolve();
+            } catch (e) {
+              demoBtn.disabled = false;
+              errEl.textContent = e.message || 'دخول الديمو فشل';
+            }
+          });
+        }
+        wrap.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+        setTimeout(() => userEl.focus(), 60);
+      },
+    });
+  });
+}
+
+/**
+ * شريط المستخدم: إظهار زر الخروج، وإخفاء تابات المدير عن الكاشير.
+ * ده تجميل للواجهة بس — السيرفر هو اللي بيرفض فعلًا (403 + سطر في سجل التدقيق).
+ */
+function wireUserChrome() {
+  const role = state.user && state.user.role;
+  for (const view of ['products', 'report']) {
+    const tab = $(`.tab[data-view="${view}"]`);
+    if (tab && role && role !== 'manager') tab.hidden = true;
+  }
+  const out = $('#logoutBtn');
+  if (!out) return;
+  out.hidden = !state.user;
+  out.addEventListener('click', async () => {
+    out.disabled = true;
+    try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch { /* بنخرج محليًا على أي حال */ }
+    state.user = null;
+    location.reload();
+  });
+}
+
 // ------------------------------------------------------------------- boot ---
 async function boot() {
+  await requireLogin();
   state.products = cache.products();
   state.customers = cache.customers();
   state.shift = cache.shift();
   state.cashier = cache.shop().cashier_name || state.cashier;
 
   $('#shopName').textContent = cache.shop().name || SHOP.name;
+  if (state.user) {
+    state.cashier = state.user.display_name || state.user.username;
+    localStorage.setItem(CASHIER_KEY, state.cashier);
+  }
   $('#cashierName').textContent = state.cashier;
+  wireUserChrome();
 
   // وضع الطباعة: افتراضي «بدون» — المحل اللي معندوش طابعة ميتعبش
   const pm = $('#printMode');
@@ -178,12 +276,18 @@ export async function refreshState() {
       });
     }
     if (st.cashier_name) {
-      state.cashier = st.cashier_name;
+      // المستخدم المسجّل بيغلب اسم الإعداد، وإلا الترويسة بتورّي اسم قديم
+      state.cashier = (state.user && (state.user.display_name || state.user.username)) || st.cashier_name;
       localStorage.setItem(CASHIER_KEY, st.cashier_name);
       $('#cashierName').textContent = st.cashier_name;
     }
     const pmEl = $('#printMode');
     if (pmEl) pmEl.value = cache.shop().print_mode || 'none';
+    const banner = $('#demoBanner');
+    if (banner) {
+      banner.hidden = !st.demo;
+      if (st.demo && st.demo_note) banner.textContent = st.demo_note;
+    }
     updateShiftChip();
     updateNetChip();
   } catch (err) {

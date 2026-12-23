@@ -8,11 +8,16 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 
 import { openDb, tx, all, get, run, nextProductId, reserveDeletedProductId, ensureNameSearch,
          registerBoot, metaState, SCHEMA_VERSION } from './db.mjs';
 import { nowIso, cairoDayRange, todayCairo, fmtCairo, TZ } from './time.mjs';
 import { seedIfEmpty } from './seed.mjs';
+import { uploadBackup, offsiteConfig } from './offsite.mjs';
+import { hashPassword, verifyPassword, createSession, sessionUser, destroySession, purgeExpiredSessions,
+         roleCan, ROLES, loginBlocked, noteLoginFailure, clearLoginFailures, audit } from './auth.mjs';
 import { normalize_ar, searchTokens, NORMALIZER_VERSION, toAsciiDigits, toAsciiNumber } from './normalize.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -35,6 +40,14 @@ const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const DATA_DIR = process.env.POS_DATA_DIR || '/var/data';
 const IS_PROD = process.env.NODE_ENV === 'production';
 const ALLOW_EPHEMERAL = process.env.POS_ALLOW_EPHEMERAL === '1';
+// وضع الديمو: نسخة بتتفرج عليها، مش محل شغال. لازم يتقال صريح في الشاشة،
+// والبيانات بتتصفّر كل مدة — قبل التصفير بناخد نسخة، فمفيش حاجة بتضيع بلا رجعة.
+const DEMO = process.env.POS_DEMO === '1';
+// 0 = مفيش تصفير تلقائي (الافتراضي): مفيش داتا بتتمسح من غير طلب صريح من المدير
+const DEMO_RESET_HOURS = Math.max(0, Number(process.env.POS_DEMO_RESET_HOURS || 0));
+const DEMO_NOTE = DEMO_RESET_HOURS
+  ? `نسخة تجريبية: البيانات بتتصفّر كل ${DEMO_RESET_HOURS} ساعة، ومش بيانات محل حقيقي.`
+  : 'نسخة تجريبية للتجربة بس: مش بيانات محل حقيقي، ومفيش دفع حقيقي.';
 const DB_ENV = (process.env.POS_DB || '').trim();
 const DB_ABS = path.resolve(DB_ENV || path.join(ROOT, 'data', 'pos.db'));
 
@@ -227,7 +240,9 @@ function getSetting(key, fallback = null) {
   return row ? row.value : fallback;
 }
 
-function actorName(body) {
+function actorName(body, user = null) {
+  // المستخدم المسجّل هو المصدر: اسم العميل نص بيبعته المتصفح، مش هوية
+  if (user) return String(user.display_name || user.username).slice(0, 80);
   const a = body && body.actor ? String(body.actor).trim() : '';
   return (a || getSetting('cashier_name', 'الكاشير')).slice(0, 80);
 }
@@ -357,21 +372,60 @@ function resolveShiftId(body) {
   return sh.id;
 }
 
-function validClientTime(value, offline) {
-  if (!offline || !value) return nowIso();
-  const t = new Date(String(value));
-  if (Number.isNaN(t.getTime())) return nowIso();
+const OFFLINE_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+// هامش تأخير ساعة الجهاز: دقايق مش ساعات
+const SHIFT_SKEW_MS = 5 * 60 * 1000;
+
+/**
+ * وقت الفاتورة. البيع الأوفلاين بييجي بوقت الجهاز، وده وقت حقيقي لازم يتسجل زي ما هو،
+ * بس بحدود واضحة: بنرفض بدل ما نصلّح الوقت بصمت (كان بيحوّل المستقبل لـ"دلوقتي"
+ * والأقدم من ٧ أيام لـ٧ أيام، فالفاتورة كانت بتتسجل بوقت غلط من غير ما حد يعرف).
+ */
+function saleCreatedAt(body) {
+  if (body.offline !== true) return nowIso();
+  if (body.created_at == null || String(body.created_at).trim() === '') return nowIso();
+  const t = new Date(String(body.created_at));
+  if (Number.isNaN(t.getTime())) throw bad('invalid_created_at', 'وقت الفاتورة مش صحيح.');
   const now = Date.now();
-  const sevenDays = 7 * 24 * 3600 * 1000;
-  if (t.getTime() > now + 5 * 60 * 1000) return nowIso();   // future clock: distrust
-  if (t.getTime() < now - sevenDays) return new Date(now - sevenDays).toISOString();
+  if (t.getTime() > now + 5 * 60 * 1000) throw bad('sale_in_future', 'وقت الفاتورة في المستقبل — راجع ساعة الجهاز.');
+  if (t.getTime() < now - OFFLINE_MAX_AGE_MS) throw bad('sale_too_old', 'الفاتورة أقدم من ٧ أيام — مش هتتسجل.');
   return t.toISOString();
+}
+
+/**
+ * الوردية اللي الفاتورة بتتسجل عليها. البيع الأوفلاين بيتربط بالوردية اللي كانت
+ * مفتوحة وقت البيع، مش بالوردية المفتوحة وقت المزامنة — وإلا درج الوردية الجديدة
+ * بيتحمّل بفلوس وردية تانية والفرق بيطلع غلط.
+ */
+function resolveShiftForSale(body, createdAt) {
+  const offline = body.offline === true;
+  if (body.shift_id != null) {
+    const id = needInt(body.shift_id, 'shift_id', { min: 1 });
+    const sh = get(db, 'SELECT * FROM shifts WHERE id = ?', id);
+    if (!sh) throw new ApiError(409, 'shift_not_found', 'الوردية غير موجودة.');
+    if (sh.status === 'open') return sh.id;
+    if (offline && sh.closed_at && createdAt >= sh.opened_at && createdAt <= sh.closed_at) return sh.id;
+    throw new ApiError(409, 'shift_not_open', 'الوردية مقفولة. افتح وردية الأول قبل البيع.');
+  }
+  if (offline) {
+    const byTime = get(db, `SELECT id FROM shifts
+                             WHERE opened_at <= ? AND (closed_at IS NULL OR closed_at >= ?)
+                             ORDER BY opened_at DESC LIMIT 1`, createdAt, createdAt);
+    if (byTime) return byTime.id;
+    // ساعة الجهاز بتتأخر شوية: بنسمح بهامش صغير قبل فتح الوردية، مش أكتر.
+    const open = openShift();
+    if (open && Date.parse(createdAt) >= Date.parse(open.opened_at) - SHIFT_SKEW_MS) return open.id;
+    throw new ApiError(409, 'no_shift_for_time', 'مفيش وردية مفتوحة وقت الفاتورة ده.');
+  }
+  const sh = openShift();
+  if (!sh) throw new ApiError(409, 'shift_not_open', 'مفيش وردية مفتوحة. افتح وردية الأول قبل البيع.');
+  return sh.id;
 }
 
 // ---------------------------------------------------------------------------
 // sales
 // ---------------------------------------------------------------------------
-function createSale(body) {
+function createSale(body, user = null) {
   const clientUuid = body.client_uuid ? String(body.client_uuid).slice(0, 100) : null;
   if (clientUuid) {
     const existing = get(db, 'SELECT id FROM sales WHERE client_uuid = ?', clientUuid);
@@ -392,10 +446,10 @@ function createSale(body) {
     if (!c) throw bad('unknown_customer', 'العميل غير موجود.');
   }
 
-  const createdAt = validClientTime(body.created_at, offline);
-  const shiftId = resolveShiftId(body);
+  const createdAt = saleCreatedAt(body);
+  const shiftId = resolveShiftForSale(body, createdAt);
 
-  const cashier = actorName(body);
+  const cashier = actorName(body, user);
 
   // --- تجهيز السطور: كل سطر صنف واحد ---
   const prepared = lines.map((raw) => {
@@ -507,7 +561,7 @@ function createSale(body) {
 // ---------------------------------------------------------------------------
 // returns
 // ---------------------------------------------------------------------------
-function createReturn(body) {
+function createReturn(body, user = null) {
   const method = String(body.refund_method || 'cash');
   if (!['cash', 'credit'].includes(method)) throw bad('invalid_refund_method', 'طريقة الاسترداد غير معروفة.');
   const clientUuid = body.client_uuid ? String(body.client_uuid).slice(0, 100) : null;
@@ -544,7 +598,7 @@ function createReturn(body) {
     const summary = headerReason || [...reasons].join(' / ') || 'مرتجع';
 
     const info = run(db, `INSERT INTO returns (shift_id, sale_id, created_at, reason, refund_method, customer_id, cashier_name, client_uuid)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, shiftId, saleId, createdAt, summary.slice(0, 200), method, customerId, actorName(body), clientUuid);
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, shiftId, saleId, createdAt, summary.slice(0, 200), method, customerId, actorName(body, user), clientUuid);
     const returnId = Number(info.lastInsertRowid);
 
     const insertLine = db.prepare(`
@@ -697,13 +751,163 @@ const routes = [];
 function route(method, pattern, handler) {
   const keys = [];
   const re = new RegExp('^' + pattern.replace(/:[A-Za-z_]+/g, (m) => { keys.push(m.slice(1)); return '([^/]+)'; }) + '$');
-  routes.push({ method, re, keys, handler });
+  routes.push({ method, pattern, re, keys, handler, perm: 'manage' });
 }
 
 // --- meta ------------------------------------------------------------------
-route('GET', '/api/health', () => ({ ok: true, now: nowIso(), today: todayCairo() }));
+// بصمة البناء: مينفعش تقول «اللايف مطابق للمراجعة» وإحنا مش عارفين اللايف شغال أنهي كود.
+// POS_COMMIT بينحط وقت النشر (Render بيوفّره كـ RENDER_GIT_COMMIT)، وبيظهر في /api/health.
+const BUILD = {
+  commit: (process.env.POS_COMMIT || process.env.RENDER_GIT_COMMIT || '').trim().slice(0, 64) || null,
+  built_at: (process.env.POS_BUILD_AT || '').trim().slice(0, 40) || null,
+  node: process.version,
+  schema_version: SCHEMA_VERSION,
+};
+route('GET', '/api/health', () => ({ ok: true, now: nowIso(), today: todayCairo(), build: BUILD }));
 
 // --- حالة النظام (ورا auth) -------------------------------------------------
+// --- النسخ الاحتياطي ---------------------------------------------------------
+// القرص الدائم بيحمي من إعادة التشغيل، مش من الغلط البشري أو تلف الملف.
+// النسخة الاحتياطية نسخة كاملة من الداتابيز في لحظة متسقة، وبتتحقق بعد كتابتها.
+const BACKUP_DIR = process.env.POS_BACKUP_DIR || path.join(path.dirname(DB_ABS), 'backups');
+const BACKUP_KEEP = Math.max(1, Number(process.env.POS_BACKUP_KEEP || 14));
+// أسماء عربية مسموحة؛ الممنوع بس فاصل مسار أو بادئة نقطة
+const BACKUP_NAME = /^(?!\.)[^/\\]+\.db$/;
+
+function shopSlug() {
+  const raw = String(getSetting('shop_name', 'shop') || 'shop');
+  return raw.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'shop';
+}
+
+/** نسخة متسقة (VACUUM INTO) + تحقق فعلي من الملف الناتج قبل ما نعتبره نسخة */
+function backupNow(reason = 'manual') {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const name = `${shopSlug()}-${stamp}-${reason}.db`;
+  const target = path.join(BACKUP_DIR, name);
+  db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+
+  let integrity = 'unknown';
+  let sales = null;
+  let products = null;
+  try {
+    const snap = new DatabaseSync(target, { readOnly: true });
+    integrity = get(snap, 'PRAGMA integrity_check').integrity_check;
+    sales = get(snap, 'SELECT COUNT(*) n FROM sales').n;
+    products = get(snap, 'SELECT COUNT(*) n FROM products').n;
+    snap.close();
+  } catch (err) {
+    integrity = 'unreadable: ' + String(err && err.message).slice(0, 120);
+  }
+  const bytes = fs.statSync(target).size;
+  if (integrity !== 'ok') {
+    // نسخة مش مقروءة أسوأ من مفيش نسخة: بنفشل بصوت عالي وبنحتفظ بالملف للفحص
+    throw new ApiError(500, 'backup_unverified', `النسخة الاحتياطية مش سليمة (${integrity}).`);
+  }
+  pruneBackups();
+  const rec = { file: name, bytes, integrity, sales, products, at: nowIso() };
+
+  // النسخة اللي برّه الجهاز: لو الإعداد موجود بترفع، ولو مش موجود بتتحط علامة واضحة
+  const cfg = offsiteConfig();
+  if (!cfg.configured) {
+    if (!backupNow._warned) {
+      backupNow._warned = true;
+      console.warn(`      ⚠️  مفيش نسخة برّه الجهاز (${cfg.missing.join(', ')}) — النسخ محلي بس.`);
+    }
+    rec.offsite = { skipped: true, reason: 'not_configured' };
+  } else {
+    rec.offsite = { pending: true };
+    // الوعد محفوظ مش عشان يتحسب تاني، عشان اللي عايز يستنى يقدر يستنى نفس الرفع
+    const p = uploadBackup(target)
+      .then((r) => { rec.offsite = r; if (!r.ok) console.error('⚠️  رفع النسخة برّه فشل:', r.reason); return r; })
+      .catch((e) => { rec.offsite = { ok: false, reason: String(e && e.message) }; return rec.offsite; });
+    Object.defineProperty(rec, '_offsitePromise', { value: p, enumerable: false });
+  }
+  return rec;
+}
+
+function listBackups() {
+  let names = [];
+  try { names = fs.readdirSync(BACKUP_DIR).filter((n) => BACKUP_NAME.test(n)); } catch { return []; }
+  return names.sort().reverse().map((file) => {
+    const st = fs.statSync(path.join(BACKUP_DIR, file));
+    return { file, bytes: st.size, at: st.mtime.toISOString() };
+  });
+}
+
+/** الاحتفاظ بآخر N نسخة فقط — القرص في المحل صغير */
+function pruneBackups() {
+  const files = listBackups();
+  for (const old of files.slice(BACKUP_KEEP)) {
+    try { fs.unlinkSync(path.join(BACKUP_DIR, old.file)); } catch { /* مش مشكلة */ }
+  }
+  return files.length;
+}
+
+route('GET', '/api/admin/backups', () => {
+  const cfg = offsiteConfig();
+  return {
+    dir: BACKUP_DIR, keep: BACKUP_KEEP, count: listBackups().length, backups: listBackups(),
+    offsite: { configured: cfg.configured, missing: cfg.missing, endpoint: cfg.configured ? cfg.endpoint : null, bucket: cfg.configured ? cfg.bucket : null, prefix: cfg.prefix },
+  };
+});
+
+route('POST', '/api/admin/backup', async ({ user }) => {
+  const b = backupNow('manual');
+  // في الطلب اليدوي بنستنى نفس الرفع اللي بدأ خلاص — مش بنرفع تاني
+  if (b._offsitePromise) b.offsite = await b._offsitePromise;
+  audit(db, { user, action: 'backup', entity: 'db', entityId: b.file, details: { bytes: b.bytes, sales: b.sales } });
+  return { backup: b, keep: BACKUP_KEEP, count: listBackups().length };
+});
+
+// --- تصفير الديمو -----------------------------------------------------------
+// بيتنفّذ عند الإقلاع لو الوضع ديمو والموعد فات: نسخة أولًا، بعدها إعادة تجهيز.
+function demoResetDue() {
+  if (!DEMO_RESET_HOURS) return false;   // التصفير التلقائي مقفول
+  const row = get(db, "SELECT value FROM settings WHERE key = 'demo_reset_at'");
+  if (!row) return true;
+  const ageHours = (Date.now() - Date.parse(row.value)) / 3600000;
+  return !Number.isFinite(ageHours) || ageHours >= DEMO_RESET_HOURS;
+}
+
+function demoReset(reason = 'scheduled') {
+  const hadData = get(db, 'SELECT COUNT(*) AS n FROM sales').n > 0;
+  let snapshot = null;
+  if (hadData) {
+    try { snapshot = backupNow(`demo-reset-${reason}`); }
+    catch (err) { console.error('⚠️  نسخة قبل تصفير الديمو فشلت:', err && err.message); }
+  }
+  const seeded = seedIfEmpty(db, { force: true });
+  run(db, "INSERT OR REPLACE INTO settings (key, value) VALUES ('demo_reset_at', ?)", nowIso());
+  console.log(`      🔄 تصفير الديمو (${reason}): ${seeded.products} صنف · نسخة قبل التصفير: ${snapshot ? snapshot.file : 'مفيش داتا'}`);
+  return { seeded: seeded.products, snapshot: snapshot ? snapshot.file : null };
+}
+
+if (DEMO && demoResetDue()) {
+  try { demoReset('boot'); } catch (err) { console.error('⚠️  تصفير الديمو فشل:', err && err.message); }
+}
+if (DEMO) {
+  console.log(DEMO_RESET_HOURS
+    ? `      🧪 وضع الديمو شغال — تصفير تلقائي كل ${DEMO_RESET_HOURS} ساعة (بنسخة قبلها).`
+    : '      🧪 وضع الديمو شغال — مفيش تصفير تلقائي؛ التصفير بطلب من المدير وبنسخة قبله.');
+}
+
+route('POST', '/api/admin/demo-reset', ({ user }) => {
+  if (!DEMO) throw new ApiError(409, 'not_demo', 'ده مش وضع ديمو.');
+  const r = demoReset('manual');
+  audit(db, { user, action: 'demo_reset', entity: 'shop', entityId: null, details: { products: r.seeded, snapshot: r.snapshot } });
+  return { ok: true, ...r, note: DEMO_NOTE };
+});
+
+// تنزيل نسخة بعينها — بس ملفات النسخ اللي في الفهرس، مفيش مسارات من العميل
+route('GET', '/api/admin/backup/:file', ({ params }) => {
+  const file = String(params.file || '');
+  if (!BACKUP_NAME.test(file) || !listBackups().some((b) => b.file === file)) {
+    throw new ApiError(404, 'not_found', 'النسخة دي مش موجودة.');
+  }
+  return { _file: path.join(BACKUP_DIR, file), _download: file };
+});
+
 route('GET', '/api/admin/health', () => {
   let size = null;
   let mtime = null;
@@ -757,7 +961,7 @@ route('GET', '/api/admin/health', () => {
 });
 
 
-route('GET', '/api/state', () => {
+route('GET', '/api/state', ({ user }) => {
   const sh = openShift();
   const low = get(db, 'SELECT COUNT(*) n FROM products WHERE is_active = 1 AND stock_milli <= min_stock_milli').n;
   const today = dailyReport(todayCairo());
@@ -768,7 +972,11 @@ route('GET', '/api/state', () => {
     today_sales_piasters: today.sales.net_piasters,
     today_sales_count: today.sales.count,
     pending_credit_piasters: get(db, 'SELECT COALESCE(SUM(amount_piasters),0) v FROM credit_ledger').v,
-    cashier_name: getSetting('cashier_name', 'الكاشير'),
+    // المستخدم المسجّل هو اللي اسمه يظهر على الترويسة والفاتورة؛
+    // الإعداد بيفضل للوضع المفتوح (تطوير من غير مستخدمين).
+    cashier_name: user ? String(user.display_name || user.username).slice(0, 80) : getSetting('cashier_name', 'الكاشير'),
+    demo: DEMO,
+    demo_note: DEMO ? DEMO_NOTE : null,
     shop_name: getSetting('shop_name', 'بقالة النور'),
     shop_phone: getSetting('shop_phone', ''),
     print_mode: getSetting('print_mode', 'none'),
@@ -983,7 +1191,7 @@ function assertBarcodeFree(barcode, excludeId = null) {
   }
 }
 
-route('POST', '/api/products', ({ body }) => {
+route('POST', '/api/products', ({ body, user }) => {
   const p = productPayload(body);
   const now = nowIso();
   assertBarcodeFree(p.barcode);
@@ -999,13 +1207,13 @@ route('POST', '/api/products', ({ body }) => {
     replaceTiers(id, body.tiers);
     if (p.stock > 0) {
       run(db, `INSERT INTO stock_adjustments (product_id, created_at, delta_milli, reason, actor)
-               VALUES (?,?,?,?,?)`, id, now, p.stock, 'رصيد افتتاحي', actorName(body));
+               VALUES (?,?,?,?,?)`, id, now, p.stock, 'رصيد افتتاحي', actorName(body, user));
     }
     return { product: stripInternal(getProduct(id)), tiers: all(db, 'SELECT * FROM product_tiers WHERE product_id = ?', id) };
   });
 });
 
-route('PUT', '/api/products/:id', ({ params, body }) => {
+route('PUT', '/api/products/:id', ({ params, body, user }) => {
   const id = needInt(params.id, 'id', { min: 1 });
   const existing = getProduct(id);
   if (!existing) throw new ApiError(404, 'not_found', 'الصنف غير موجود.');
@@ -1019,7 +1227,7 @@ route('PUT', '/api/products/:id', ({ params, body }) => {
     }
   }
   const p = productPayload(body, existing);
-  const who = actorName(body);
+  const who = actorName(body, user);
   assertBarcodeFree(p.barcode, id);
   return tx(db, () => {
     // سجل تغيير السعر: مين غيّره وامتى وقبل وبعد
@@ -1064,7 +1272,7 @@ route('DELETE', '/api/products/:id', ({ params }) => {
   });
 });
 
-route('POST', '/api/products/:id/adjust', ({ params, body }) => {
+route('POST', '/api/products/:id/adjust', ({ params, body, user }) => {
   const id = needInt(params.id, 'id', { min: 1 });
   const p = getProduct(id);
   if (!p) throw new ApiError(404, 'not_found', 'الصنف غير موجود.');
@@ -1082,14 +1290,14 @@ route('POST', '/api/products/:id/adjust', ({ params, body }) => {
   if (p.stock_milli + delta < 0) throw bad('negative_stock', 'التسوية هتخلي المخزون بالسالب.');
   return tx(db, () => {
     run(db, 'INSERT INTO stock_adjustments (product_id, created_at, delta_milli, reason, actor) VALUES (?,?,?,?,?)',
-      id, nowIso(), delta, reason, actorName(body));
+      id, nowIso(), delta, reason, actorName(body, user));
     run(db, 'UPDATE products SET stock_milli = stock_milli + ?, updated_at = ? WHERE id = ?', delta, nowIso(), id);
     return { product: stripInternal(getProduct(id)) };
   });
 });
 
 // --- sales -----------------------------------------------------------------
-route('POST', '/api/sales', ({ body }) => createSale(body));
+route('POST', '/api/sales', ({ body, user }) => createSale(body, user));
 
 route('GET', '/api/sales', ({ query }) => {
   // التاريخ لازم يتفحص هنا كمان — قيمة بايظة كانت بتوصل لـcairoDayRange وترمي 500
@@ -1198,7 +1406,7 @@ route('GET', '/api/invoices/:id', ({ params }) => {
 });
 
 // --- returns ---------------------------------------------------------------
-route('POST', '/api/returns', ({ body }) => ({ return: createReturn(body) }));
+route('POST', '/api/returns', ({ body, user }) => ({ return: createReturn(body, user) }));
 
 route('GET', '/api/returns', ({ query }) => {
   // التاريخ لازم يتفحص هنا كمان — قيمة بايظة كانت بتوصل لـcairoDayRange وترمي 500
@@ -1281,11 +1489,11 @@ route('GET', '/api/shifts', () => {
   return { count: rows.length, shifts: rows.map(shiftView) };
 });
 
-route('POST', '/api/shifts/open', ({ body }) => {
+route('POST', '/api/shifts/open', ({ body, user }) => {
   const opening = needInt(body.opening_cash_piasters, 'opening_cash_piasters', { min: 0 });
   if (openShift()) throw new ApiError(409, 'shift_already_open', 'فيه وردية مفتوحة بالفعل. اقفلها الأول.');
   const info = run(db, "INSERT INTO shifts (opened_at, opening_cash_piasters, cashier_name, status) VALUES (?,?,?,'open')",
-    nowIso(), opening, actorName(body));
+    nowIso(), opening, actorName(body, user));
   return { shift: shiftView(get(db, 'SELECT * FROM shifts WHERE id = ?', Number(info.lastInsertRowid))) };
 });
 
@@ -1298,7 +1506,11 @@ route('POST', '/api/shifts/close', ({ body }) => {
   run(db, `UPDATE shifts SET closed_at = ?, counted_cash_piasters = ?, expected_cash_piasters = ?,
                              difference_piasters = ?, status = 'closed' WHERE id = ?`,
     closedAt, counted, expected, counted - expected, sh.id);
-  return { shift: shiftView(get(db, 'SELECT * FROM shifts WHERE id = ?', sh.id)) };
+  // نسخة عند إقفال الوردية: ده الوقت اللي اليوم بيتقفل فيه والفلوس بتتعد
+  let backup = null;
+  try { backup = backupNow('shift-close'); }
+  catch (err) { console.error('⚠️  النسخة الاحتياطية فشلت بعد إقفال الوردية:', err && err.message); }
+  return { shift: shiftView(get(db, 'SELECT * FROM shifts WHERE id = ?', sh.id)), backup };
 });
 
 // --- serials + settings + price history ------------------------------------
@@ -1360,6 +1572,223 @@ route('GET', '/api/price-history', ({ query }) => {
 
 // --- report ----------------------------------------------------------------
 route('GET', '/api/report/daily', ({ query }) => dailyReport(needDate(query.get('date')) || todayCairo()));
+
+// ---------------------------------------------------------------------------
+// auth: users, sessions, permissions
+// ---------------------------------------------------------------------------
+const COOKIE = 'pos_session';
+
+function cookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+function isHttps(req) {
+  return req.socket && req.socket.encrypted ? true : String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+}
+
+function sessionCookie(req, token, maxAgeSeconds) {
+  const bits = [`${COOKIE}=${encodeURIComponent(token)}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAgeSeconds}`];
+  if (isHttps(req)) bits.push('Secure');
+  return bits.join('; ');
+}
+
+function userCount() {
+  return get(db, 'SELECT COUNT(*) AS n FROM users WHERE is_active = 1').n;
+}
+
+// --- أول تشغيل: مستخدم مدير من البيئة، وإلا الإنتاج مش بيقوم ---
+if (userCount() === 0) {
+  const adminUser = (process.env.POS_ADMIN_USER || '').trim().toLowerCase();
+  const adminPass = process.env.POS_ADMIN_PASSWORD || '';
+  if (adminUser && adminPass) {
+    let hash;
+    try { hash = hashPassword(adminPass); }
+    catch { fatal('auth_bootstrap_failed', ['POS_ADMIN_PASSWORD لازم ٨ حروف على الأقل.']); }
+    run(db, `INSERT INTO users (username, display_name, password_hash, role, is_active, created_at)
+             VALUES (?,?,?,'manager',1,?)`, adminUser, 'مدير المحل', hash, nowIso());
+    console.log(`      تم إنشاء مستخدم المدير: ${adminUser} (كلمة السر من POS_ADMIN_PASSWORD)`);
+  } else if (IS_PROD) {
+    fatal('auth_not_configured', [
+      'مفيش أي مستخدم في القاعدة، والسيرفر مش بيقوم في الإنتاج من غير تسجيل دخول.',
+      'ظبط POS_ADMIN_USER و POS_ADMIN_PASSWORD لأول إقلاع، وبعدها غيّر كلمة السر من شاشة المستخدمين.',
+    ]);
+  } else {
+    console.warn('      ⚠️  مفيش مستخدمين لسه — الـAPI مفتوح في وضع التطوير. أنشئ مستخدم قبل النشر.');
+  }
+}
+
+/** auth بيتفعّل أول ما يبقى فيه مستخدم. الإنتاج مش بيقوم من غير مستخدم. */
+const AUTH_ENFORCED = userCount() > 0 || process.env.POS_REQUIRE_AUTH === '1';
+
+function currentUser(req) {
+  return sessionUser(db, cookies(req)[COOKIE]);
+}
+
+route('POST', '/api/auth/login', ({ body, req }) => {
+  const username = String(body.username || '').trim().toLowerCase();
+  const password = String(body.password || '');
+  const ip = req.socket && req.socket.remoteAddress;
+  if (!username || !password) throw bad('missing_credentials', 'اكتب اسم المستخدم وكلمة السر.');
+
+  const lockedFor = loginBlocked(username);
+  if (lockedFor) {
+    throw new ApiError(429, 'too_many_attempts', `محاولات كتير غلط. جرّب بعد ${Math.ceil(lockedFor / 60)} دقيقة.`);
+  }
+  const u = get(db, 'SELECT * FROM users WHERE username = ? AND is_active = 1', username);
+  const ok = u && verifyPassword(password, u.password_hash);
+  if (!ok) {
+    noteLoginFailure(username);
+    audit(db, { user: null, action: 'login_failed', entity: 'user', entityId: username, ip });
+    throw new ApiError(401, 'invalid_credentials', 'اسم المستخدم أو كلمة السر غلط.');
+  }
+  clearLoginFailures(username);
+  const s = createSession(db, u.id);
+  run(db, 'UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), u.id);
+  const user = { id: u.id, username: u.username, display_name: u.display_name, role: u.role };
+  audit(db, { user, action: 'login', entity: 'user', entityId: u.id, ip });
+  return { user, expires_at: s.expiresAt, _cookie: sessionCookie(req, s.token, s.maxAgeSeconds) };
+});
+
+// دخول الديمو: POST بس، وبيشتغل في وضع الديمو فقط.
+// GET على المسار ده بياخد 405 من جدول المسارات — مفيش رابط بيسجّل حد بالغلط.
+const demoLogins = new Map();   // ip -> {count, since}
+const DEMO_LOGINS_PER_HOUR = 30;
+route('POST', '/api/auth/demo', ({ req }) => {
+  if (!DEMO) throw new ApiError(404, 'not_found', 'مفيش وضع ديمو على النسخة دي.');
+  const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
+  const now = Date.now();
+  const rec = demoLogins.get(ip);
+  if (!rec || now - rec.since > 3600000) demoLogins.set(ip, { count: 1, since: now });
+  else if (++rec.count > DEMO_LOGINS_PER_HOUR) {
+    throw new ApiError(429, 'too_many_demo_logins', 'دخلت الديمو كتير من الشبكة دي. جرّب بعد شوية.');
+  }
+
+  let u = get(db, "SELECT * FROM users WHERE username = 'demo'");
+  if (!u) {
+    // كلمة سر عشوائية مش معروفة لحد: الحساب ده بيتفتح من الباب ده بس
+    const hash = hashPassword(randomUUID());
+    run(db, `INSERT INTO users (username, display_name, password_hash, role, is_active, created_at)
+             VALUES ('demo', ?, ?, 'manager', 1, ?)`, 'زائر (ديمو)', hash, nowIso());
+    u = get(db, "SELECT * FROM users WHERE username = 'demo'");
+  }
+  const s = createSession(db, u.id);
+  run(db, 'UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), u.id);
+  const user = { id: u.id, username: u.username, display_name: u.display_name, role: u.role };
+  audit(db, { user, action: 'demo_login', entity: 'user', entityId: u.id, ip });
+  return { user, demo: true, note: DEMO_NOTE, expires_at: s.expiresAt, _cookie: sessionCookie(req, s.token, s.maxAgeSeconds) };
+});
+
+route('POST', '/api/auth/logout', ({ req }) => {
+  const user = currentUser(req);
+  destroySession(db, cookies(req)[COOKIE]);
+  if (user) audit(db, { user, action: 'logout', entity: 'user', entityId: user.id, ip: req.socket && req.socket.remoteAddress });
+  return { ok: true, _cookie: `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` };
+});
+
+route('GET', '/api/auth/me', ({ req }) => {
+  const user = currentUser(req);
+  return { user: user || null, auth_required: AUTH_ENFORCED, demo: DEMO, demo_note: DEMO ? DEMO_NOTE : null };
+});
+
+// --- users (manager only) ---
+route('GET', '/api/users', () => ({
+  count: get(db, 'SELECT COUNT(*) AS n FROM users').n,
+  users: all(db, 'SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users ORDER BY id'),
+}));
+
+route('POST', '/api/users', ({ body, req }) => {
+  const username = String(body.username || '').trim().toLowerCase();
+  if (!/^[a-z0-9._-]{3,40}$/.test(username)) throw bad('invalid_username', 'اسم المستخدم: حروف إنجليزي وأرقام ونقطة، من ٣ لـ٤٠.');
+  const role = String(body.role || 'cashier');
+  if (!ROLES.includes(role)) throw bad('invalid_role', 'الدور لازم يكون cashier أو manager.');
+  let hash;
+  try { hash = hashPassword(String(body.password || '')); }
+  catch (e) { throw bad('invalid_password', 'كلمة السر لازم ٨ حروف على الأقل.'); }
+  if (get(db, 'SELECT id FROM users WHERE username = ?', username)) throw new ApiError(409, 'duplicate_username', 'اسم المستخدم مستعمل.');
+  const info = run(db, `INSERT INTO users (username, display_name, password_hash, role, is_active, created_at)
+                        VALUES (?,?,?,?,1,?)`, username, String(body.display_name || '').slice(0, 80), hash, role, nowIso());
+  const user = currentUser(req);
+  audit(db, { user, action: 'user_created', entity: 'user', entityId: username, details: { role } });
+  return { user: { id: Number(info.lastInsertRowid), username, role, display_name: body.display_name || '' } };
+});
+
+route('PUT', '/api/users/:id', ({ params, body, req }) => {
+  const id = needInt(params.id, 'id', { min: 1 });
+  const u = get(db, 'SELECT * FROM users WHERE id = ?', id);
+  if (!u) throw new ApiError(404, 'not_found', 'المستخدم غير موجود.');
+  if (body.role != null) {
+    if (!ROLES.includes(String(body.role))) throw bad('invalid_role', 'دور غير معروف.');
+    run(db, 'UPDATE users SET role = ? WHERE id = ?', String(body.role), id);
+  }
+  if (body.is_active != null) run(db, 'UPDATE users SET is_active = ? WHERE id = ?', body.is_active ? 1 : 0, id);
+  if (body.display_name != null) run(db, 'UPDATE users SET display_name = ? WHERE id = ?', String(body.display_name).slice(0, 80), id);
+  if (body.password) {
+    let hash;
+    try { hash = hashPassword(String(body.password)); } catch { throw bad('invalid_password', 'كلمة السر لازم ٨ حروف على الأقل.'); }
+    run(db, 'UPDATE users SET password_hash = ? WHERE id = ?', hash, id);
+    run(db, 'DELETE FROM sessions WHERE user_id = ?', id);   // كلمة سر جديدة = جلسات قديمة تموت
+  }
+  const me = currentUser(req);
+  audit(db, { user: me, action: 'user_updated', entity: 'user', entityId: id, details: { role: body.role, is_active: body.is_active, password_reset: !!body.password } });
+  return { user: get(db, 'SELECT id, username, display_name, role, is_active FROM users WHERE id = ?', id) };
+});
+
+route('GET', '/api/audit', ({ query }) => {
+  const limit = Math.min(500, Math.max(1, Number(query.get('limit') || 100)));
+  const rows = all(db, `SELECT * FROM audit_log ORDER BY id DESC LIMIT ?`, limit);
+  return { count: rows.length, entries: rows.map((r) => ({ ...r, details: r.details ? JSON.parse(r.details) : null })) };
+});
+
+// --- which role may call which route (anything unlisted defaults to manage) ---
+const PERM_BY_ROUTE = {
+  'GET /api/state': 'read',
+  'GET /api/products': 'read',
+  'GET /api/products/barcode/:code': 'read',
+  'GET /api/products/:id': 'read',
+  'GET /api/products/:id/returnable': 'read',
+  'POST /api/products': 'manage',
+  'PUT /api/products/:id': 'manage',
+  'DELETE /api/products/:id': 'manage',
+  'POST /api/products/:id/adjust': 'manage',
+  'POST /api/sales': 'sell',
+  'GET /api/sales': 'read',
+  'GET /api/sales/:id': 'read',
+  'GET /api/invoices': 'read',
+  'GET /api/invoices/:id': 'read',
+  'POST /api/returns': 'sell',
+  'GET /api/returns': 'read',
+  'GET /api/returns/:id': 'read',
+  'GET /api/customers': 'read',
+  'POST /api/customers': 'sell',
+  'GET /api/customers/:id': 'read',
+  'POST /api/customers/:id/payments': 'sell',
+  'GET /api/shifts/current': 'read',
+  'GET /api/shifts': 'read',
+  'POST /api/shifts/open': 'sell',
+  'POST /api/shifts/close': 'sell',
+  'GET /api/serials': 'read',
+  'GET /api/settings': 'read',
+  'PUT /api/settings': 'manage',
+  'GET /api/price-history': 'manage',
+  'GET /api/report/daily': 'manage',
+  'GET /api/admin/health': 'manage',
+  'GET /api/admin/backups': 'manage',
+  'POST /api/admin/demo-reset': 'manage',
+  'POST /api/admin/backup': 'manage',
+  'GET /api/admin/backup/:file': 'manage',
+  'GET /api/users': 'manage',
+  'POST /api/users': 'manage',
+  'PUT /api/users/:id': 'manage',
+  'GET /api/audit': 'manage',
+  'GET /api/auth/me': 'read',
+  'POST /api/auth/logout': 'read',
+};
+for (const r of routes) r.perm = PERM_BY_ROUTE[`${r.method} ${r.pattern}`] || 'manage';
 
 // ---------------------------------------------------------------------------
 // HTTP plumbing
@@ -1495,6 +1924,20 @@ function noteAuthFailure(key, now) {
       if (stale) authBuckets.delete(k);
     }
   }
+    if (result && result._file) {
+      // تنزيل نسخة احتياطية كملف — المسار جاي من فهرس النسخ، مش من العميل
+      const f = result._file; const dl = result._download;
+      delete result._file; delete result._download;
+      res.writeHead(200, {
+        'content-type': 'application/vnd.sqlite3',
+        'content-length': fs.statSync(f).size,
+        // اسم عربي في الهيدر لازم يتبعت بصيغة RFC 5987، وإلا بيتحول رموز غريبة
+        'content-disposition': `attachment; filename="backup.db"; filename*=UTF-8''${encodeURIComponent(dl)}`,
+        'cache-control': 'no-store',
+      });
+      fs.createReadStream(f).pipe(res);
+      return;
+    }
 }
 
 function clearAuthBucket(key) {

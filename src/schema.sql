@@ -290,9 +290,24 @@ GROUP BY c.id;
 -- ===========================================================================
 
 -- --- no sale / return / payment outside an open shift ----------------------
+-- البيع لازم يكون جوّه وردية كانت مفتوحة وقت البيع نفسه. البيع الأوفلاين اللي
+-- بيتزامن بعد ما الوردية اتقفلت مسموح لو وقته جوّه نافذة ورديته، عشان درج الوردية
+-- الجديدة مايتحمّلش بفلوس وردية تانية.
 CREATE TRIGGER IF NOT EXISTS sales_need_open_shift
 BEFORE INSERT ON sales
-WHEN (SELECT status FROM shifts WHERE id = NEW.shift_id) IS NOT 'open'
+WHEN NOT EXISTS (
+  SELECT 1 FROM shifts s
+   WHERE s.id = NEW.shift_id
+     AND (
+       (s.status = 'open'
+        AND (NEW.synced_offline = 0
+             OR julianday(NEW.created_at) >= julianday(s.opened_at) - (5.0 / 1440)))
+       OR (NEW.synced_offline = 1
+           AND s.closed_at IS NOT NULL
+           AND julianday(NEW.created_at) >= julianday(s.opened_at)
+           AND julianday(NEW.created_at) <= julianday(s.closed_at))
+     )
+)
 BEGIN SELECT RAISE(ABORT, 'shift_not_open'); END;
 
 CREATE TRIGGER IF NOT EXISTS returns_need_open_shift
@@ -399,3 +414,43 @@ BEGIN UPDATE meta SET value = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key = '
 CREATE TRIGGER IF NOT EXISTS meta_touch_products_upd
 AFTER UPDATE ON products
 BEGIN UPDATE meta SET value = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key = 'last_write_at'; END;
+
+-- ===========================================================================
+--  USERS / SESSIONS / AUDIT  (F1)
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY,
+  username      TEXT    NOT NULL UNIQUE CHECK (length(trim(username)) >= 3),
+  display_name  TEXT    NOT NULL DEFAULT '',
+  password_hash TEXT    NOT NULL CHECK (password_hash LIKE 'scrypt$%'),
+  role          TEXT    NOT NULL CHECK (role IN ('cashier', 'manager')),
+  is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+  created_at    TEXT    NOT NULL,
+  last_login_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash   TEXT    PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  created_at   TEXT    NOT NULL,
+  last_seen_at TEXT    NOT NULL,
+  expires_at   TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions (user_id);
+CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id        INTEGER PRIMARY KEY,
+  at        TEXT NOT NULL,
+  user_id   INTEGER,
+  username  TEXT,
+  role      TEXT,
+  action    TEXT NOT NULL,
+  entity    TEXT,
+  entity_id TEXT,
+  details   TEXT,
+  ip        TEXT
+);
+CREATE INDEX IF NOT EXISTS audit_at_idx ON audit_log (at);
+CREATE INDEX IF NOT EXISTS audit_user_idx ON audit_log (user_id);
+CREATE INDEX IF NOT EXISTS audit_action_idx ON audit_log (action);

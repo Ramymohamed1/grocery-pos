@@ -339,3 +339,7 @@ docker run -p 3000:3000 -v "$(pwd)/data:/app/data" \
 ## الترخيص
 
 المشروع خاص: `"private": true` في `package.json`، ومفيش ملف `LICENSE` في الريبو. يعني مفيش ترخيص ممنوح لأي حد برّه صاحب المشروع، وكل الحقوق محفوظة.
+
+Offline sales verify the cashier with verify-auth and attach to the offline-shift when synced.
+
+Tests: test/verify-auth.mjs and test/verify-f3-offline-shift.mjs
