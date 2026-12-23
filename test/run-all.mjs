@@ -31,7 +31,7 @@ const server = spawn(process.execPath, ['--no-warnings', 'src/server.mjs'], {
     PORT: String(PORT),
     POS_AUTH: '',
     SEED_ON_EMPTY: '1',      // القاعدة جديدة كل مرة
-    POS_ALLOW_EPHEMERAL: '1', NODE_ENV: 'test', // /tmp مش على قرص دائم — تطوير/اختبار بس
+    POS_ALLOW_EPHEMERAL: '1', POS_REQUIRE_AUTH: '0', // /tmp مش على قرص دائم — تطوير/اختبار بس
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
