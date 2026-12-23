@@ -147,3 +147,18 @@ SQLite مش بيقبل تعبير في `VACUUM INTO`.
 - `POS_ADMIN_USER`
 - `POS_ADMIN_PASSWORD`
 - `POS_REQUIRE_AUTH`
+
+
+
+| Variable | Notes |
+| --- | --- |
+| `POS_DEMO` | demo mode |
+| `POS_DEMO_RESET_HOURS` | demo reset interval |
+| `POS_COMMIT` | deployed commit |
+| `RENDER_GIT_COMMIT` | Render commit |
+| `POS_BUILD_AT` | build time |
+| `POS_BACKUP_DIR` | backup directory |
+| `POS_BACKUP_KEEP` | backups to keep |
+| `POS_ADMIN_USER` | admin user |
+| `POS_ADMIN_PASSWORD` | admin password |
+| `POS_REQUIRE_AUTH` | require auth |

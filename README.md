@@ -302,6 +302,16 @@ docker run -p 3000:3000 -v "$(pwd)/data:/app/data" \
 | `PORT` | لأ | `3000` | بورت السيرفر |
 | `HOST` | لأ | `0.0.0.0` | عنوان الاستماع |
 | `NODE_ENV` | لأ | مش متظبط | `production` بيقفل الزرع التلقائي وبيرفض قاعدة فاضية |
+| `POS_DEMO` | لا | مش متظبط | متغير تشغيل موثق في .env.example |
+| `POS_DEMO_RESET_HOURS` | لا | 0 | متغير تشغيل موثق في .env.example |
+| `POS_COMMIT` | لا | مش متظبط | متغير تشغيل موثق في .env.example |
+| `RENDER_GIT_COMMIT` | لا | مش متظبط | متغير تشغيل موثق في .env.example |
+| `POS_BUILD_AT` | لا | مش متظبط | متغير تشغيل موثق في .env.example |
+| `POS_BACKUP_DIR` | لا | مش متظبط | متغير تشغيل موثق في .env.example |
+| `POS_BACKUP_KEEP` | لا | 14 | متغير تشغيل موثق في .env.example |
+| `POS_ADMIN_USER` | لا | مش متظبط | متغير تشغيل موثق في .env.example |
+| `POS_ADMIN_PASSWORD` | لا | مش متظبط | متغير تشغيل موثق في .env.example |
+| `POS_REQUIRE_AUTH` | لا | مش متظبط | متغير تشغيل موثق في .env.example |
 | `TZ` | لأ | مش متظبط | مش بيقراه الكود. حدود اليوم والتقارير مثبتة على `Africa/Cairo` في `src/time.mjs`، و`TZ=Africa/Cairo` متظبط في `render.yaml` لكنه مش هو اللي بيحدد التوقيت |
 
 ## الحدود المعروفة
@@ -343,3 +353,4 @@ docker run -p 3000:3000 -v "$(pwd)/data:/app/data" \
 Offline sales verify the cashier with verify-auth and attach to the offline-shift when synced.
 
 Tests: test/verify-auth.mjs and test/verify-f3-offline-shift.mjs
+

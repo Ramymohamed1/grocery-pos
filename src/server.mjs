@@ -1924,20 +1924,6 @@ function noteAuthFailure(key, now) {
       if (stale) authBuckets.delete(k);
     }
   }
-    if (result && result._file) {
-      // تنزيل نسخة احتياطية كملف — المسار جاي من فهرس النسخ، مش من العميل
-      const f = result._file; const dl = result._download;
-      delete result._file; delete result._download;
-      res.writeHead(200, {
-        'content-type': 'application/vnd.sqlite3',
-        'content-length': fs.statSync(f).size,
-        // اسم عربي في الهيدر لازم يتبعت بصيغة RFC 5987، وإلا بيتحول رموز غريبة
-        'content-disposition': `attachment; filename="backup.db"; filename*=UTF-8''${encodeURIComponent(dl)}`,
-        'cache-control': 'no-store',
-      });
-      fs.createReadStream(f).pipe(res);
-      return;
-    }
 }
 
 function clearAuthBucket(key) {
@@ -2178,6 +2164,17 @@ const server = http.createServer(async (req, res) => {
     const result = STATE_CHANGING.has(req.method)
       ? runIdempotent(req, req.method, pathname, body, callHandler)
       : await callHandler();
+    if (result && result.file) {
+      const data = fs.readFileSync(result.file);
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-disposition': `attachment; filename="${result.filename}"`,
+        'content-length': data.length,
+        'cache-control': 'no-store',
+      });
+      res.end(data);
+      return;
+    }
     sendJson(res, 200, await result);
   } catch (err) {
     const mapped = mapSqliteError(err);
