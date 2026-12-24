@@ -29,8 +29,11 @@ export class ApiError extends Error {
 export const conn = {
   online: typeof navigator === 'undefined' ? true : navigator.onLine,
   serverOk: true,
+  // لسه مفيش رد فعلي من السيرفر: الواجهة متدّعيش «متصل» قبل أول رد
+  checked: false,
   listeners: new Set(),
   set(online, serverOk = true) {
+    this.checked = true;
     const changed = this.online !== online || this.serverOk !== serverOk;
     this.online = online;
     this.serverOk = serverOk;

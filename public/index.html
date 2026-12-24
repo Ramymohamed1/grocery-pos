@@ -19,7 +19,7 @@
 <body>
 
 <div id="demoBanner" hidden role="status" aria-live="polite">
-  نسخة تجريبية للتجربة بس — مش بيانات محل حقيقي، ومفيش دفع حقيقي.
+  نسخة تجريبية للتجربة بس: مش بيانات محل حقيقي، ومفيش دفع حقيقي.
 </div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -68,8 +68,8 @@
     <div class="topmeta">
       <button class="chip" id="cashierChip" title="الكاشير اللي على الوردية"><svg><use href="#i-user"/></svg> <span id="cashierName">الكاشير</span></button>
       <button class="chip" id="logoutBtn" type="button" hidden title="تسجيل الخروج وتبديل المستخدم"><svg><use href="#i-unlock"/></svg><span>خروج</span></button>
-      <button class="chip chip-offline" id="netChip" title="حالة الاتصال"><svg><use href="#i-wifi"/></svg><span id="netText">متصل</span></button>
-      <button class="chip" id="shiftChip" data-goto="shift">الوردية: مقفولة</button>
+      <button class="chip chip-offline" id="netChip" title="حالة الاتصال"><svg><use href="#i-wifi"/></svg><span id="netText">الاتصال: بنتحقق…</span></button>
+      <button class="chip" id="shiftChip" data-goto="shift">الوردية: بنتحقق…</button>
       <button class="iconbtn" id="themeBtn" type="button" aria-label="تبديل الوضع الفاتح والداكن">
         <svg class="ico-light"><use href="#i-moon"/></svg>
         <svg class="ico-dark"><use href="#i-sun"/></svg>
@@ -392,9 +392,9 @@
 
       <div class="card serial-search">
         <div class="serial-search-head">
-          <h3 class="card-title" style="margin:0">🔎 بحث بالسيريال (ضمان الأجهزة)</h3>
+          <h3 class="card-title" style="margin:0">بحث بالسيريال (ضمان الأجهزة)</h3>
           <div class="serial-search-row">
-            <input id="serialSearch" class="input" placeholder="اكتب السيريال…" autocomplete="off">
+            <input id="serialSearch" class="input" aria-label="بحث بالسيريال" placeholder="اكتب السيريال…" autocomplete="off">
           </div>
         </div>
         <div id="serialResults" class="serial-results"></div>

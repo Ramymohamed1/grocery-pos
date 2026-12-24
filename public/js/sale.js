@@ -9,6 +9,7 @@ import {
 import { api, cache, conn, queueSale, outbox, syncOutbox, pendingCount, SHOP, OfflineError } from './api.js';
 import { state } from './app.js';
 import { openShiftModal } from './ops.js';
+import { pickShortcutLine, shortcutStep } from './cart-keys.js';
 
 const shop = () => ({ ...SHOP, ...cache.shop() });
 
@@ -71,20 +72,37 @@ function changeQty(key, delta) {
   const line = state.cart.find((l) => l.key === key);
   if (!line) return;
   line.qty_milli = Math.max(0, line.qty_milli + delta);
-  if (line.qty_milli <= 0) state.cart = state.cart.filter((l) => l.key !== key);
-  else recalcLine(line);
+  if (line.qty_milli <= 0) {
+    state.cart = state.cart.filter((l) => l.key !== key);
+    if (state.activeKey === key) state.activeKey = state.cart[0]?.key ?? null;
+  } else recalcLine(line);
   renderCart();
 }
 
 export function removeLine(key) {
   state.cart = state.cart.filter((l) => l.key !== key);
+  if (state.activeKey === key) state.activeKey = state.cart[0]?.key ?? null;
   renderCart();
+}
+
+/** اختصارات +/−/Del المعلنة: على السطر المحدد، أو أحدث سطر لو مفيش تحديد.
+ *  السياق الآمن (شاشة بيع، مفيش كتابة ولا مودال) بيتحقق في cart-keys.js. */
+export function applyCartShortcut(action) {
+  const line = pickShortcutLine(state.cart, state.activeKey);
+  if (!line) return false;
+  state.activeKey = line.key;
+  if (action === 'inc') changeQty(line.key, shortcutStep(line));
+  else if (action === 'dec') changeQty(line.key, -shortcutStep(line));
+  else if (action === 'del') removeLine(line.key);
+  else return false;
+  return true;
 }
 
 export async function clearCart(ask = false) {
   if (!state.cart.length) { $('#barcodeInput')?.focus(); return; }
   if (ask && !(await confirmDialog({ title: 'تفريغ السلة؟', message: 'هيتم مسح كل الأصناف اللي في الفاتورة.', confirmLabel: 'امسح', danger: true }))) return;
   state.cart = [];
+  state.activeKey = null;
   renderCart();
   $('#barcodeInput')?.focus();
 }
@@ -110,14 +128,14 @@ export function renderCart() {
           <strong>${escapeHtml(p.name_ar)}</strong>
           <small>${money(l.unitPrice)} ج.م × ${per} ${p.unit === 'kilo' ? `<span class="tier-note">${tierHint(p, l.qty_milli)}</span>` : ''}</small>
           ${p.tracks_serial ? `
-            <input class="serial-input" data-act="serial" placeholder="سيريال الجهاز (${Math.round(l.qty_milli / 1000)} سيريال، افصل بفاصلة)" value="${escapeHtml(l.serialText)}">
+            <input class="serial-input" data-act="serial" aria-label="سيريال ${escapeHtml(p.name_ar)}" placeholder="سيريال الجهاز (${Math.round(l.qty_milli / 1000)} سيريال، افصل بفاصلة)" value="${escapeHtml(l.serialText)}">
           ` : ''}
         </div>
         <div class="stepper">
-          <button data-act="dec" aria-label="أقل">−</button>
-          <input data-act="qty" inputmode="decimal" value="${shownQty}" aria-label="الكمية">
-          <button data-act="inc" aria-label="أكثر">+</button>
-          ${p.unit === 'kilo' ? `<select class="unit-toggle" data-act="entry">
+          <button data-act="dec" aria-label="تقليل كمية ${escapeHtml(p.name_ar)}">−</button>
+          <input data-act="qty" inputmode="decimal" value="${shownQty}" aria-label="كمية ${escapeHtml(p.name_ar)}">
+          <button data-act="inc" aria-label="زيادة كمية ${escapeHtml(p.name_ar)}">+</button>
+          ${p.unit === 'kilo' ? `<select class="unit-toggle" data-act="entry" aria-label="وحدة كمية ${escapeHtml(p.name_ar)}">
             <option value="kilo" ${l.entry === 'kilo' ? 'selected' : ''}>كجم</option>
             <option value="gram" ${l.entry === 'gram' ? 'selected' : ''}>جم</option>
           </select>` : ''}
@@ -125,10 +143,11 @@ export function renderCart() {
         <div class="c-disc-cell">
           <span class="disc-tag">خصم</span>
           <input class="disc-input ${l.discount ? 'has-value' : ''}" data-act="disc" inputmode="decimal"
+                 aria-label="خصم سطر ${escapeHtml(p.name_ar)}"
                  value="${l.discount ? money(l.discount) : ''}" placeholder="خصم">
         </div>
         <div class="ci-total">${money(l.total)}</div>
-        <button class="ci-del" data-act="del" aria-label="حذف">✕</button>
+        <button class="ci-del" data-act="del" aria-label="حذف ${escapeHtml(p.name_ar)} من السلة">✕</button>
       </div>`;
     }).join('');
   }
@@ -268,8 +287,8 @@ export function initSale() {
     const act = btn.dataset.act;
     const line = state.cart.find((l) => l.key === row.dataset.key);
     if (!line) return;
-    if (act === 'inc') changeQty(line.key, line.product?.unit === 'kilo' ? (line.entry === 'gram' ? 50 : 250) : 1000);
-    else if (act === 'dec') changeQty(line.key, -(line.product?.unit === 'kilo' ? (line.entry === 'gram' ? 50 : 250) : 1000));
+    if (act === 'inc') changeQty(line.key, shortcutStep(line));
+    else if (act === 'dec') changeQty(line.key, -shortcutStep(line));
     else if (act === 'del') removeLine(line.key);
   });
 
@@ -428,7 +447,7 @@ function payCredit(t) {
         <input id="pickSearch" class="input" placeholder="اسم العميل…" autofocus></label>
       <div class="customer-pick" id="pickList"></div>
       <div class="row-actions">
-        <input id="newCustomer" class="input" placeholder="أو اكتب اسم عميل جديد" style="flex:1">
+        <input id="newCustomer" class="input" aria-label="اسم عميل جديد" placeholder="أو اكتب اسم عميل جديد" style="flex:1">
         <button class="btn btn-ghost" id="addAndPick">إضافة واختيار</button>
       </div>`,
     footer: `<button class="btn btn-ghost" data-close style="flex:1">إلغاء</button>`,

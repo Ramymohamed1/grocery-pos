@@ -5,7 +5,8 @@ import {
   $, $$, money, egp, escapeHtml, toast, openModal, isModalOpen, fmtTime,
 } from './util.js';
 import { api, cache, conn, outbox, syncOutbox, pendingCount, SHOP, OfflineError, ApiError } from './api.js';
-import { initSale, renderCart, renderLastSales, clearCart, pay } from './sale.js';
+import { initSale, renderCart, renderLastSales, clearCart, pay, applyCartShortcut } from './sale.js';
+import { resolveCartShortcut } from './cart-keys.js';
 import { initScreens, refreshView } from './screens.js';
 
 const CASHIER_KEY = 'pos.cashier.v1';
@@ -21,6 +22,11 @@ export const state = {
   resultCursor: -1,
   lastSales: [],
   today: null,
+  // وضع الديمو بيتعرف من /api/auth/me قبل الدخول، وبيتأكد من /api/state بعده
+  demo: false,
+  demoNote: null,
+  // حالة الوردية لسه مش معروفة لحد ما السيرفر يرد أو نلاقي نسخة محفوظة
+  shiftKnown: false,
   cashier: (typeof localStorage !== 'undefined' && localStorage.getItem(CASHIER_KEY)) || 'الكاشير',
   // آخر server_time من snapshot الأصناف — بنبعت منه updated_since للدلتا
   catalogServerTime: null,
@@ -38,6 +44,7 @@ async function requireLogin() {
     if (err instanceof ApiError && err.status === 401) me = { auth_required: true, user: null };
     else return;
   }
+  if (me?.demo) { state.demo = true; state.demoNote = me.demo_note || null; }
   if (!me || !me.auth_required) return;
   if (me.user) { state.user = me.user; return; }
 
@@ -82,6 +89,8 @@ async function requireLogin() {
             try {
               const res = await api('/api/auth/demo', { method: 'POST', body: {} });
               state.user = res.user;
+              state.demo = true;
+              if (res.note) state.demoNote = res.note;
               wrap.remove();
               resolve();
             } catch (e) {
@@ -124,6 +133,7 @@ async function boot() {
   state.products = cache.products();
   state.customers = cache.customers();
   state.shift = cache.shift();
+  state.shiftKnown = !!state.shift;
   state.cashier = cache.shop().cashier_name || state.cashier;
 
   $('#shopName').textContent = cache.shop().name || SHOP.name;
@@ -133,6 +143,7 @@ async function boot() {
   }
   $('#cashierName').textContent = state.cashier;
   wireUserChrome();
+  applyDemoChrome();
 
   // وضع الطباعة: افتراضي «بدون» — المحل اللي معندوش طابعة ميتعبش
   const pm = $('#printMode');
@@ -213,6 +224,14 @@ function wireShell() {
     else if (e.key === 'F9') { e.preventDefault(); setView('returns'); }
     else if (e.key === 'F10') { e.preventDefault(); setView('report'); }
     else if (e.key === 'Escape' && !typing) { clearCart(true); }
+    else {
+      // +/−/Del المعلنة في شاشة البيع — resolveCartShortcut بيمنع التداخل
+      // مع الكتابة في الحقول والمودالات وأي شاشة غير البيع.
+      const action = resolveCartShortcut(e, {
+        view: state.view, modalOpen: isModalOpen(), target: document.activeElement,
+      });
+      if (action && applyCartShortcut(action)) e.preventDefault();
+    }
   });
 }
 
@@ -233,18 +252,27 @@ export function updateNetChip() {
   const p = outbox().length;
   const online = navigator.onLine && conn.serverOk;
   chip.classList.remove('is-ok', 'is-warn', 'is-bad');
-  if (!online) {
-    chip.classList.add('is-bad');
-    text.textContent = p ? `أوفلاين · ${p} معلّقة` : 'أوفلاين';
-    chip.title = 'مفيش اتصال بالسيرفر. البيع شغال محليًا وهيتزامن لما يرجع.';
+  if (navigator.onLine && !conn.checked) {
+    // لسه مفيش رد من السيرفر: منقولش «متصل» ولا «أوفلاين» على الفاضي
+    text.textContent = 'الاتصال: بنتحقق…';
+    chip.title = 'لسه بنتحقق من الاتصال بالسيرفر';
+  } else if (!online) {
+    // للزائر في الديمو دي مش حالة طوارئ محل: تنبيه هادي وبصياغة تجريبية
+    chip.classList.add(state.demo ? 'is-warn' : 'is-bad');
+    text.textContent = state.demo
+      ? (p ? `أوفلاين (ديمو) · ${p} معلّقة` : 'أوفلاين (ديمو)')
+      : (p ? `أوفلاين · ${p} معلّقة` : 'أوفلاين');
+    chip.title = state.demo
+      ? 'الاتصال مقطوع عن نسخة الديمو. البيع التجريبي بيتحفظ على الجهاز وهيتزامن لما يرجع، ومفيش بيع حقيقي بيضيع.'
+      : 'مفيش اتصال بالسيرفر. البيع شغال محليًا وهيتزامن لما يرجع.';
   } else if (p) {
     chip.classList.add('is-warn');
-    text.textContent = `${p} معلّقة`;
+    text.textContent = state.demo ? `${p} معلّقة (ديمو)` : `${p} معلّقة`;
     chip.title = 'فيه فواتير أوفلاين مستنية المزامنة';
   } else {
     chip.classList.add('is-ok');
-    text.textContent = 'متصل';
-    chip.title = 'متصل بالسيرفر';
+    text.textContent = state.demo ? 'متصل (ديمو)' : 'متصل';
+    chip.title = state.demo ? 'متصل بنسخة الديمو التجريبية' : 'متصل بالسيرفر';
   }
 }
 
@@ -252,13 +280,31 @@ export function updateShiftChip() {
   const chip = $('#shiftChip');
   if (!chip) return;
   chip.classList.remove('is-ok', 'is-warn', 'is-bad');
-  if (!state.shift) {
-    chip.classList.add('is-bad');
-    chip.innerHTML = '<span class="chip-label">الوردية</span> مقفولة';
+  const label = state.demo ? 'الوردية (ديمو)' : 'الوردية';
+  if (!state.shift && !state.shiftKnown) {
+    // لسه منعرفش: منعلنش «مقفولة» بالأحمر قبل ما السيرفر يرد
+    chip.innerHTML = `<span class="chip-label">${label}</span> بنتحقق…`;
+    chip.title = 'لسه بنعرف حالة الوردية من السيرفر';
+  } else if (!state.shift) {
+    // في الديمو الوردية المقفولة خطوة تجربة عادية، مش إنذار محل حقيقي
+    chip.classList.add(state.demo ? 'is-warn' : 'is-bad');
+    chip.innerHTML = `<span class="chip-label">${label}</span> مقفولة`;
+    chip.title = state.demo
+      ? 'نسخة تجريبية: افتح وردية تجريبية من تبويب الوردية عشان تجرّب البيع. دي مش وردية محل حقيقي.'
+      : 'مفيش وردية مفتوحة — افتح وردية من تبويب الوردية';
   } else {
     chip.classList.add('is-ok');
-    chip.innerHTML = `<span class="chip-label">الوردية</span> #${state.shift.id} مفتوحة`;
+    chip.innerHTML = `<span class="chip-label">${label}</span> #${state.shift.id} مفتوحة`;
+    chip.title = state.demo ? 'وردية تجريبية مفتوحة في نسخة الديمو' : 'وردية مفتوحة';
   }
+}
+
+/** شريط الديمو: يبان من أول لحظة نعرف فيها إن دي نسخة تجريبية، ويفضل باين. */
+function applyDemoChrome() {
+  const banner = $('#demoBanner');
+  if (!banner) return;
+  banner.hidden = !state.demo;
+  if (state.demo && state.demoNote) banner.textContent = state.demoNote;
 }
 
 export async function refreshState() {
@@ -283,11 +329,10 @@ export async function refreshState() {
     }
     const pmEl = $('#printMode');
     if (pmEl) pmEl.value = cache.shop().print_mode || 'none';
-    const banner = $('#demoBanner');
-    if (banner) {
-      banner.hidden = !st.demo;
-      if (st.demo && st.demo_note) banner.textContent = st.demo_note;
-    }
+    state.demo = !!st.demo;
+    if (st.demo && st.demo_note) state.demoNote = st.demo_note;
+    state.shiftKnown = true;
+    applyDemoChrome();
     updateShiftChip();
     updateNetChip();
   } catch (err) {

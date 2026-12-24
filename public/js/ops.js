@@ -464,11 +464,11 @@ function paintProducts(note = '') {
 function tierRowsHtml(tiers) {
   return tiers.map((t) => `
     <div class="tier-row">
-      <input class="input tier-qty" inputmode="numeric" value="${qtyNumber(t.min_qty_milli)}" placeholder="من كام جرام">
+      <input class="input tier-qty" inputmode="numeric" aria-label="شريحة الوزن: من كام جرام" value="${qtyNumber(t.min_qty_milli)}" placeholder="من كام جرام">
       <span class="muted">جم فأكتر ←</span>
-      <input class="input tier-price" inputmode="decimal" value="${money(t.unit_price_piasters).replace(/,/g, '')}" placeholder="سعر الكيلو">
+      <input class="input tier-price" inputmode="decimal" aria-label="شريحة الوزن: سعر الكيلو" value="${money(t.unit_price_piasters).replace(/,/g, '')}" placeholder="سعر الكيلو">
       <span class="muted">ج.م/كجم</span>
-      <button class="ci-del" data-tier-del>✕</button>
+      <button class="ci-del" data-tier-del aria-label="حذف شريحة الوزن">✕</button>
     </div>`).join('');
 }
 
