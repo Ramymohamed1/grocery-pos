@@ -117,6 +117,7 @@ export function seedIfEmpty(db, { force = false } = {}) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
+  let customersSeeded = 0;
   db.exec('BEGIN');
   try {
     if (force) {
@@ -138,10 +139,19 @@ export function seedIfEmpty(db, { force = false } = {}) {
         opts.serial ? 1 : 0, opts.warranty || 0, now, now, normalize_ar(name)
       );
     }
+    const customerExists = db.prepare('SELECT 1 FROM customers WHERE name_ar = ?');
     const insertCustomer = db.prepare('INSERT INTO customers (name_ar, created_at) VALUES (?, ?)');
-    for (const name of CUSTOMERS) insertCustomer.run(name, now);
+    for (const name of CUSTOMERS) {
+      if (force || !customerExists.get(name)) {
+        insertCustomer.run(name, now);
+        customersSeeded++;
+      }
+    }
 
-    const setSetting = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+    // الزرع العادي لا يبدّل إعدادات موجودة؛ الاستبدال لإعادة التجهيز الصريحة فقط.
+    const setSetting = db.prepare(force
+      ? 'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)'
+      : 'INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
     setSetting.run('shop_name', 'بقالة النور');
     setSetting.run('shop_address', 'شارع الجيش — المنصورة، الدقهلية');
     setSetting.run('shop_phone', '0100 000 0000');
@@ -152,7 +162,7 @@ export function seedIfEmpty(db, { force = false } = {}) {
     db.exec('ROLLBACK');
     throw err;
   }
-  return { seeded: true, products: CATALOGUE.length, customers: CUSTOMERS.length };
+  return { seeded: true, products: CATALOGUE.length, customers: customersSeeded };
 }
 
 export { CATALOGUE };

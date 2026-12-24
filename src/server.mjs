@@ -109,13 +109,17 @@ const seedAllowed = process.env.SEED_ON_EMPTY === '1';   // الاسم الوح�
 let seedResult = { seeded: false, products: 0 };
 
 if (isEmpty) {
-  if (seedAllowed && IS_PROD) {
+  if (DEMO) {
+    // الديمو لازم يفتح بكتالوج جاهز حتى لو القاعدة المؤقتة اتعملت من الصفر
+    // بعد deploy. seedIfEmpty لا يمسح ولا يعيد الزرع لو فيه منتجات.
+    seedResult = seedIfEmpty(db);
+    console.log(`      تم تجهيز محل تجريبي: ${seedResult.products ?? ''} صنف (POS_DEMO=1)`);
+  } else if (seedAllowed && IS_PROD) {
     fatal('db_empty_seed_not_allowed', [
       'SEED_ON_EMPTY=1 مرفوض في الإنتاج — القاعدة فاضية ومش هنزرع داتا تجريبية.',
       `المسار: ${DB_ABS}`,
     ]);
-  }
-  if (seedAllowed) {
+  } else if (seedAllowed) {
     seedResult = seedIfEmpty(db);
     console.log(`      تم تجهيز محل تجريبي: ${seedResult.products ?? ''} صنف (SEED_ON_EMPTY=1)`);
     console.warn('      ⚠️  الزرع الأول خلص — شيل SEED_ON_EMPTY واعمل ديبلوي تاني. لو فضل متظبط، أي قرص يتمسح هيعيد الزرع في صمت.');
@@ -2091,13 +2095,15 @@ if (userCount() === 0) {
     run(db, `INSERT INTO users (username, display_name, password_hash, role, is_active, created_at)
              VALUES (?,?,?,'manager',1,?)`, adminUser, 'مدير المحل', hash, nowIso());
     console.log(`      تم إنشاء مستخدم المدير: ${adminUser} (كلمة السر من POS_ADMIN_PASSWORD)`);
-  } else if (IS_PROD) {
+  } else if (IS_PROD && !DEMO) {
     fatal('auth_not_configured', [
       'مفيش أي مستخدم في القاعدة، والسيرفر مش بيقوم في الإنتاج من غير تسجيل دخول.',
       'ظبط POS_ADMIN_USER و POS_ADMIN_PASSWORD لأول إقلاع، وبعدها غيّر كلمة السر من شاشة المستخدمين.',
     ]);
   } else {
-    console.warn('      ⚠️  مفيش مستخدمين لسه — الـAPI مفتوح في وضع التطوير. أنشئ مستخدم قبل النشر.');
+    console.warn(DEMO
+      ? '      🧪 مفيش مستخدم مدير — دخول الديمو هيعمل مستخدم الديمو عند أول دخول.'
+      : '      ⚠️  مفيش مستخدمين لسه — الـAPI مفتوح في وضع التطوير. أنشئ مستخدم قبل النشر.');
   }
 }
 

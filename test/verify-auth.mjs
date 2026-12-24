@@ -151,20 +151,34 @@ for (let i = 0; i < 5; i++) await call('POST', '/api/auth/login', { username: 'c
 const locked = await call('POST', '/api/auth/login', { username: 'cashier1', password: 'new-cashier-pass' });
 check('بعد ٥ محاولات غلط => 429 too_many_attempts', locked.status === 429 && locked.data?.error?.code === 'too_many_attempts', `status=${locked.status}`);
 
-lines.push('\n١١) وضع الديمو: /api/auth/me قبل الدخول وبعده، من غير فتح الإدارة');
+lines.push('\n١١) وضع الديمو: زرع تلقائي على قاعدة فارغة، دخول، وحفظ البيانات عند إعادة التشغيل');
 const DEMO_DB_FILE = '/tmp/pos-auth-demo-test.db';
 const DEMO_PORT = 3315;
 const DEMO_BASE = `http://127.0.0.1:${DEMO_PORT}`;
 for (const f of [DEMO_DB_FILE, DEMO_DB_FILE + '-wal', DEMO_DB_FILE + '-shm']) { try { fs.unlinkSync(f); } catch { /* */ } }
-const demoServer = spawn(process.execPath, ['--no-warnings', 'src/server.mjs'], {
-  cwd: ROOT,
-  env: { ...process.env, POS_DB: DEMO_DB_FILE, PORT: String(DEMO_PORT), POS_AUTH: '', POS_REQUIRE_AUTH: '1', POS_DEMO: '1',
-         SEED_ON_EMPTY: '1', POS_ALLOW_EPHEMERAL: '1' },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
 let demoBootLog = '';
-demoServer.stdout.on('data', (d) => { demoBootLog += d; });
-demoServer.stderr.on('data', (d) => { demoBootLog += d; });
+function startDemoServer() {
+  const child = spawn(process.execPath, ['--no-warnings', 'src/server.mjs'], {
+    cwd: ROOT,
+    // من غير SEED_ON_EMPTY وفي production: POS_DEMO وحده لازم يزرع القاعدة الفارغة.
+    env: { ...process.env, POS_DB: DEMO_DB_FILE, PORT: String(DEMO_PORT), POS_AUTH: '', POS_REQUIRE_AUTH: '1', POS_DEMO: '1',
+           SEED_ON_EMPTY: '', NODE_ENV: 'production', POS_ALLOW_EPHEMERAL: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', (d) => { demoBootLog += d; });
+  child.stderr.on('data', (d) => { demoBootLog += d; });
+  return child;
+}
+async function waitDemoUp() {
+  for (let i = 0; i < 100; i++) { try { const r = await fetch(`${DEMO_BASE}/api/health`); if (r.ok) return true; } catch { /* */ } await sleep(150); }
+  return false;
+}
+async function stopDemoServer(child) {
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  child.kill('SIGTERM');
+  await Promise.race([exited, sleep(3000)]);
+}
+let demoServer = startDemoServer();
 async function demoCall(method, p, body, cookie) {
   const res = await fetch(DEMO_BASE + p, {
     method,
@@ -175,9 +189,8 @@ async function demoCall(method, p, body, cookie) {
   let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   return { status: res.status, data, setCookie: res.headers.get('set-cookie') };
 }
-let demoUp = false;
-for (let i = 0; i < 100; i++) { try { const r = await fetch(`${DEMO_BASE}/api/health`); if (r.ok) { demoUp = true; break; } } catch { /* */ } await sleep(150); }
-check('سيرفر الديمو قام للاختبار', demoUp, demoBootLog.slice(-300));
+const demoUp = await waitDemoUp();
+check('سيرفر الديمو قام على قاعدة فارغة في production من غير SEED_ON_EMPTY', demoUp, demoBootLog.slice(-300));
 if (demoUp) {
   const demoAnonMe = await demoCall('GET', '/api/auth/me');
   check('GET /api/auth/me في الديمو من غير جلسة => user=null وdemo=true',
@@ -192,9 +205,53 @@ if (demoUp) {
     `status=${demoMe.status} data=${JSON.stringify(demoMe.data)}`);
   const demoUsers = await demoCall('GET', '/api/users', null, demoCookie);
   check('جلسة الديمو لسه ممنوعة من المستخدمين => 403', demoUsers.status === 403 && demoUsers.data?.error?.code === 'forbidden', `status=${demoUsers.status}`);
+  const demoProducts = await demoCall('GET', '/api/products?snapshot=1', null, demoCookie);
+  check('POS_DEMO زرع كتالوج الديمو تلقائيًا على القاعدة الفارغة',
+    demoProducts.status === 200 && demoProducts.data?.count > 0 && demoProducts.data.products.length === demoProducts.data.count,
+    `status=${demoProducts.status} count=${demoProducts.data?.count}`);
+  check('كتالوج الديمو من غير عطارة أو شرائح وزن',
+    demoProducts.data.products.every((p) => !('is_spice' in p) && !('tiers' in p)));
+  const demoInventory = await demoCall('POST', '/api/inventory-counts', { note: 'جرد بعد زرع الديمو' }, demoCookie);
+  check('الجرد بعد زرع الديمو مش 0/0',
+    demoInventory.status === 200 && demoInventory.data?.inventory_count?.total_lines === demoProducts.data.count,
+    `status=${demoInventory.status} total=${demoInventory.data?.inventory_count?.total_lines} products=${demoProducts.data?.count}`);
+
+  // عدّل بيانات موجودة ثم أعد التشغيل: لا إعادة زرع ولا مسح.
+  const seededCount = demoProducts.data.count;
+  const markerId = demoProducts.data.products[0].id;
+  await stopDemoServer(demoServer);
+  const demoDb = new DatabaseSync(DEMO_DB_FILE);
+  demoDb.prepare("UPDATE products SET name_ar = 'صنف محفوظ قبل إعادة التشغيل', stock_milli = 123000 WHERE id = ?").run(markerId);
+  demoDb.prepare("INSERT INTO customers (name_ar, created_at) VALUES ('عميل محفوظ قبل إعادة التشغيل', ?)").run(new Date().toISOString());
+  demoDb.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('shop_name', 'محل محفوظ')").run();
+  const customersBeforeRestart = demoDb.prepare('SELECT COUNT(*) AS n FROM customers').get().n;
+  demoDb.close();
+
+  demoServer = startDemoServer();
+  const demoRestartUp = await waitDemoUp();
+  check('سيرفر الديمو قام بعد إعادة التشغيل على نفس القاعدة', demoRestartUp, demoBootLog.slice(-300));
+  if (demoRestartUp) {
+    const restartLogin = await demoCall('POST', '/api/auth/demo', {});
+    const restartCookie = cookieOf(restartLogin);
+    const restartProducts = await demoCall('GET', '/api/products?snapshot=1', null, restartCookie);
+    const marker = restartProducts.data?.products?.find((p) => p.id === markerId);
+    check('إعادة تشغيل الديمو ما زرعتش الكتالوج تاني',
+      restartProducts.data?.count === seededCount,
+      `before=${seededCount} after=${restartProducts.data?.count}`);
+    check('إعادة تشغيل الديمو ما مسحتش تعديلات المنتجات',
+      marker?.name_ar === 'صنف محفوظ قبل إعادة التشغيل' && marker?.stock_milli === 123000,
+      JSON.stringify(marker));
+    const restartDb = new DatabaseSync(DEMO_DB_FILE);
+    const customersAfterRestart = restartDb.prepare('SELECT COUNT(*) AS n FROM customers').get().n;
+    const markerCustomer = restartDb.prepare("SELECT name_ar FROM customers WHERE name_ar = 'عميل محفوظ قبل إعادة التشغيل'").get();
+    const shopName = restartDb.prepare("SELECT value FROM settings WHERE key = 'shop_name'").get()?.value;
+    restartDb.close();
+    check('إعادة تشغيل الديمو ما مسحتش العملاء أو الإعدادات',
+      customersAfterRestart === customersBeforeRestart && !!markerCustomer && shopName === 'محل محفوظ',
+      `customers ${customersBeforeRestart}->${customersAfterRestart} shop=${shopName}`);
+  }
 }
-demoServer.kill('SIGTERM');
-await sleep(200);
+await stopDemoServer(demoServer);
 
 db.close();
 server.kill('SIGTERM');
