@@ -64,6 +64,10 @@ const anon = await call('GET', '/api/products');
 check('GET /api/products من غير جلسة => 401 not_authenticated', anon.status === 401 && anon.data?.error?.code === 'not_authenticated', `status=${anon.status} code=${anon.data?.error?.code}`);
 const anonHealth = await call('GET', '/api/health');
 check('/api/health لسه عام', anonHealth.status === 200);
+const anonMe = await call('GET', '/api/auth/me');
+check('GET /api/auth/me من غير جلسة => 200 user=null وauth_required=true',
+  anonMe.status === 200 && anonMe.data?.user === null && anonMe.data?.auth_required === true && anonMe.data?.demo === false,
+  `status=${anonMe.status} data=${JSON.stringify(anonMe.data)}`);
 
 lines.push('\n٣) تسجيل الدخول');
 const bad = await call('POST', '/api/auth/login', { username: 'manager', password: 'wrong-password' });
@@ -73,6 +77,10 @@ check('دخول صحيح => 200', good.status === 200 && good.data?.user?.userna
 check('كوكي HttpOnly + SameSite', /HttpOnly/i.test(good.setCookie || '') && /SameSite=Lax/i.test(good.setCookie || ''), good.setCookie);
 const mgr = cookieOf(good);
 check('الجلسة بتفتح الـAPI', (await call('GET', '/api/products', null, mgr)).status === 200);
+const managerMe = await call('GET', '/api/auth/me', null, mgr);
+check('GET /api/auth/me للمدير بيرجع جلسته ودوره',
+  managerMe.status === 200 && managerMe.data?.user?.username === 'manager' && managerMe.data?.user?.role === 'manager' && managerMe.data?.auth_required === true,
+  `status=${managerMe.status} data=${JSON.stringify(managerMe.data)}`);
 
 lines.push('\n٤) التوكن مش متخزن كنص في القاعدة');
 const token = decodeURIComponent(mgr.split('=')[1]);
@@ -85,6 +93,10 @@ check('المدير يقدر يعمل مستخدم كاشير', mk.status === 20
 const cash = await call('POST', '/api/auth/login', { username: 'cashier1', password: 'cashier-pass-1' });
 const ck = cookieOf(cash);
 check('الكاشير بيدخل', cash.status === 200);
+const cashierMe = await call('GET', '/api/auth/me', null, ck);
+check('GET /api/auth/me للكاشير بيرجع جلسته ودوره',
+  cashierMe.status === 200 && cashierMe.data?.user?.username === 'cashier1' && cashierMe.data?.user?.role === 'cashier' && cashierMe.data?.auth_required === true,
+  `status=${cashierMe.status} data=${JSON.stringify(cashierMe.data)}`);
 const openShift = await call('POST', '/api/shifts/open', { opening_cash_piasters: 10000 }, ck);
 check('الكاشير يفتح وردية', openShift.status === 200, `status=${openShift.status}`);
 const sell = await call('POST', '/api/sales', { client_uuid: 'auth-sale-1', payment_method: 'cash', lines: [{ product_id: 1, qty_milli: 1000 }] }, ck);
@@ -138,6 +150,51 @@ lines.push('\n١٠) قفل المحاولات المتكررة');
 for (let i = 0; i < 5; i++) await call('POST', '/api/auth/login', { username: 'cashier1', password: 'wrong-' + i });
 const locked = await call('POST', '/api/auth/login', { username: 'cashier1', password: 'new-cashier-pass' });
 check('بعد ٥ محاولات غلط => 429 too_many_attempts', locked.status === 429 && locked.data?.error?.code === 'too_many_attempts', `status=${locked.status}`);
+
+lines.push('\n١١) وضع الديمو: /api/auth/me قبل الدخول وبعده، من غير فتح الإدارة');
+const DEMO_DB_FILE = '/tmp/pos-auth-demo-test.db';
+const DEMO_PORT = 3315;
+const DEMO_BASE = `http://127.0.0.1:${DEMO_PORT}`;
+for (const f of [DEMO_DB_FILE, DEMO_DB_FILE + '-wal', DEMO_DB_FILE + '-shm']) { try { fs.unlinkSync(f); } catch { /* */ } }
+const demoServer = spawn(process.execPath, ['--no-warnings', 'src/server.mjs'], {
+  cwd: ROOT,
+  env: { ...process.env, POS_DB: DEMO_DB_FILE, PORT: String(DEMO_PORT), POS_AUTH: '', POS_REQUIRE_AUTH: '1', POS_DEMO: '1',
+         SEED_ON_EMPTY: '1', POS_ALLOW_EPHEMERAL: '1' },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let demoBootLog = '';
+demoServer.stdout.on('data', (d) => { demoBootLog += d; });
+demoServer.stderr.on('data', (d) => { demoBootLog += d; });
+async function demoCall(method, p, body, cookie) {
+  const res = await fetch(DEMO_BASE + p, {
+    method,
+    headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  return { status: res.status, data, setCookie: res.headers.get('set-cookie') };
+}
+let demoUp = false;
+for (let i = 0; i < 100; i++) { try { const r = await fetch(`${DEMO_BASE}/api/health`); if (r.ok) { demoUp = true; break; } } catch { /* */ } await sleep(150); }
+check('سيرفر الديمو قام للاختبار', demoUp, demoBootLog.slice(-300));
+if (demoUp) {
+  const demoAnonMe = await demoCall('GET', '/api/auth/me');
+  check('GET /api/auth/me في الديمو من غير جلسة => user=null وdemo=true',
+    demoAnonMe.status === 200 && demoAnonMe.data?.user === null && demoAnonMe.data?.auth_required === true && demoAnonMe.data?.demo === true && !!demoAnonMe.data?.demo_note,
+    `status=${demoAnonMe.status} data=${JSON.stringify(demoAnonMe.data)}`);
+  const demoLogin = await demoCall('POST', '/api/auth/demo', {});
+  const demoCookie = cookieOf(demoLogin);
+  check('دخول الديمو نجح', demoLogin.status === 200 && demoLogin.data?.user?.username === 'demo', `status=${demoLogin.status}`);
+  const demoMe = await demoCall('GET', '/api/auth/me', null, demoCookie);
+  check('GET /api/auth/me بعد دخول الديمو بيرجع مستخدم الديمو',
+    demoMe.status === 200 && demoMe.data?.user?.username === 'demo' && demoMe.data?.demo === true && demoMe.data?.auth_required === true,
+    `status=${demoMe.status} data=${JSON.stringify(demoMe.data)}`);
+  const demoUsers = await demoCall('GET', '/api/users', null, demoCookie);
+  check('جلسة الديمو لسه ممنوعة من المستخدمين => 403', demoUsers.status === 403 && demoUsers.data?.error?.code === 'forbidden', `status=${demoUsers.status}`);
+}
+demoServer.kill('SIGTERM');
+await sleep(200);
 
 db.close();
 server.kill('SIGTERM');

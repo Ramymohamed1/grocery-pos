@@ -1704,7 +1704,7 @@ route('POST', '/api/auth/logout', ({ req }) => {
 
 route('GET', '/api/auth/me', ({ req }) => {
   const user = currentUser(req);
-  return { user: user || null, auth_required: AUTH_ENFORCED, demo: DEMO, demo_note: DEMO ? DEMO_NOTE : null };
+  return { user: user || null, auth_required: authEnforced(), demo: DEMO, demo_note: DEMO ? DEMO_NOTE : null };
 });
 
 // --- users (manager only) ---
