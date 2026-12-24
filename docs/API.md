@@ -106,6 +106,29 @@
 `POST /api/products/:id/adjust` بياخد `delta_milli` و`reason`، وبيرجع `{ product }`. لو التسوية هتخلي المخزون سالب بيرجع 400 بكود `negative_stock`.
 لو بعت `expected_stock_milli` (المخزون اللي شافه العميل وقت ما فتح الشاشة) والمخزون اتغير في النص، بيرجع 409 بكود `stock_changed` بدل ما يطبّق فرق مبني على قراءة قديمة. الواجهة بتبعت الحقل ده في كل تسوية.
 
+
+## الجرد الكامل
+
+| الميثود | المسار | الوصف |
+| --- | --- | --- |
+| GET | `/api/inventory-counts?status=&limit=` | جلسات الجرد وسجلها، مع `open_count_id` |
+| POST | `/api/inventory-counts` | بدء جلسة وsnapshot لكل صنف نشط |
+| GET | `/api/inventory-counts/:id?q=&filter=&page=&per_page=` | جلسة وسطورها مع بحث وفلتر وصفحات |
+| PUT | `/api/inventory-counts/:id/lines/:product_id` | حفظ عدّ فعلي أو `null` لمسحه |
+| POST | `/api/inventory-counts/:id/count-by-barcode` | عدّ بالباركود؛ القطعة تزيد ١ من غير كمية |
+| POST | `/api/inventory-counts/:id/uncounted-zero` | اعتبار غير المعدود صفر بتأكيد صريح |
+| POST | `/api/inventory-counts/:id/approve` | اعتماد المدير وتطبيق التسويات ذريًا |
+| POST | `/api/inventory-counts/:id/cancel` | إلغاء المدير من غير تغيير مخزون |
+| GET | `/api/inventory-counts/:id/export` | CSV للمدير فيه الكميات وقيم الشراء |
+
+- الكاشير والمدير يبدؤوا ويعدّوا ويحفظوا؛ المدير بس يعتمد أو يلغي أو يصدّر.
+- سعر الشراء وقيم الفروق مخفية عن الكاشير في ردود الجرد.
+- جلسة مفتوحة واحدة بس. العدّ ما بيغيرش المخزون قبل الاعتماد.
+- `filter` يقبل `all` و`counted` و`uncounted` و`differences` و`conflicts`.
+- الاعتماد مع أصناف غير معدودة لازم يبعت `uncounted_policy`: `keep` تفضل زي النظام، و`zero` تبقى صفر.
+- لو مخزون أي صنف هيتطبق اتغير بعد snapshot، الاعتماد كله يرجع 409 بكود `inventory_stock_changed` `invalid_inventory_status` `invalid_inventory_filter` `missing_counted_qty_milli` `missing_confirm` `invalid_uncounted_policy` من غير تطبيق جزئي.
+- الاعتماد بيسجل `stock_adjustments.inventory_count_id` وحدث تدقيق، والاعتماد أو الإلغاء المكرر يرجع 409 بكود `inventory_count_not_open`.
+
 ## البيع
 
 | الميثود | المسار | الوصف |
@@ -284,4 +307,4 @@
 
 Error codes: shift_not_found, no_shift_for_time, backup_unverified, not_demo, invalid_credentials, too_many_demo_logins, duplicate_username, invalid_created_at, sale_in_future, sale_too_old, missing_credentials, invalid_username, invalid_role, invalid_password, not_authenticated, forbidden.
 
-`shift_not_found` `no_shift_for_time` `backup_unverified` `not_demo` `invalid_credentials` `too_many_demo_logins` `duplicate_username` `invalid_created_at` `sale_in_future` `sale_too_old` `missing_credentials` `invalid_username` `invalid_role` `invalid_password` `not_authenticated` `forbidden`
+`shift_not_found` `no_shift_for_time` `backup_unverified` `not_demo` `invalid_credentials` `too_many_demo_logins` `duplicate_username` `invalid_created_at` `sale_in_future` `sale_too_old` `missing_credentials` `invalid_username` `invalid_role` `invalid_password` `not_authenticated` `forbidden` `inventory_count_not_found` `inventory_line_not_found` `inventory_count_already_open` `inventory_count_not_open` `inventory_uncounted_policy_required` `inventory_stock_changed` `invalid_inventory_status` `invalid_inventory_filter` `missing_counted_qty_milli` `missing_confirm` `invalid_uncounted_policy`

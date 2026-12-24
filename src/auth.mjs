@@ -93,6 +93,10 @@ export function purgeExpiredSessions(db) {
 export const PERMISSIONS = {
   read: ['cashier', 'manager'],
   sell: ['cashier', 'manager'],
+  // الجرد: الكاشير يبدأ الجلسة ويعدّ ويحفظ، والمدير بس يعتمد أو يلغي
+  // أو يصدّر تقرير فيه أسعار شراء.
+  inventory_count: ['cashier', 'manager'],
+  inventory_manage: ['manager'],
   manage: ['manager'],
   audit: ['manager'],
 };

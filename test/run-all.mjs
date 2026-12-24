@@ -76,12 +76,14 @@ const docs = await run(process.execPath, ['--no-warnings', 'test/check-docs.mjs'
 process.stdout.write(docs.out);
 const shortcuts = await run(process.execPath, ['--no-warnings', 'test/verify-sale-shortcuts.mjs']);
 process.stdout.write(shortcuts.out);
+const inventory = await run(process.execPath, ['--no-warnings', 'test/verify-inventory.mjs']);
+process.stdout.write(inventory.out);
 
 server.kill('SIGTERM');
 await sleep(200);
 
 const ok = legacy.code === 0 && v2.code === 0 && qa.code === 0
   && hardening.code === 0 && auth.code === 0 && fuzz.code === 0 && docs.code === 0
-  && shortcuts.code === 0;
+  && shortcuts.code === 0 && inventory.code === 0;
 console.log(ok ? '\n✅ كل السويتات نجحت\n' : '\n❌ فيه فحوصات فشلت\n');
 process.exit(ok ? 0 : 1);

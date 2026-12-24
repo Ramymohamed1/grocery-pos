@@ -265,17 +265,79 @@ CREATE TABLE IF NOT EXISTS credit_ledger (
 CREATE INDEX IF NOT EXISTS credit_ledger_customer_idx ON credit_ledger (customer_id, created_at);
 
 -- ---------------------------------------------------------------------------
+-- Full-store inventory counts (جرد كامل للمحل)
+-- جلسة واحدة مفتوحة، وكل سطر snapshot لكمية النظام وسعر الشراء وقت البدء.
+-- العدّ الفعلي بيتسجل من غير ما يلمس المخزون؛ الاعتماد بس هو اللي بيطبّق.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS inventory_counts (
+  id                         INTEGER PRIMARY KEY,
+  status                     TEXT    NOT NULL DEFAULT 'open'
+                                     CHECK (status IN ('open', 'approved', 'cancelled')),
+  note                       TEXT,
+  created_at                 TEXT    NOT NULL,
+  created_by_user_id         INTEGER,
+  created_by_name            TEXT    NOT NULL DEFAULT '',
+  approved_at                TEXT,
+  approved_by_user_id        INTEGER,
+  approved_by_name           TEXT,
+  cancelled_at               TEXT,
+  cancelled_by_user_id       INTEGER,
+  cancelled_by_name          TEXT,
+  uncounted_policy           TEXT    CHECK (uncounted_policy IS NULL OR uncounted_policy IN ('keep', 'zero')),
+  total_lines                INTEGER NOT NULL DEFAULT 0 CHECK (total_lines >= 0),
+  counted_lines              INTEGER NOT NULL DEFAULT 0 CHECK (counted_lines >= 0),
+  difference_lines           INTEGER NOT NULL DEFAULT 0 CHECK (difference_lines >= 0),
+  system_value_piasters      INTEGER NOT NULL DEFAULT 0,
+  counted_value_piasters     INTEGER NOT NULL DEFAULT 0,
+  shortage_value_piasters    INTEGER NOT NULL DEFAULT 0,
+  surplus_value_piasters     INTEGER NOT NULL DEFAULT 0,
+  net_difference_piasters    INTEGER NOT NULL DEFAULT 0,
+  updated_at                 TEXT    NOT NULL,
+  CHECK (status <> 'approved' OR approved_at IS NOT NULL),
+  CHECK (status <> 'cancelled' OR cancelled_at IS NOT NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS inventory_counts_one_open_idx
+  ON inventory_counts (status) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS inventory_counts_created_idx
+  ON inventory_counts (created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS inventory_count_lines (
+  id                       INTEGER PRIMARY KEY,
+  inventory_count_id       INTEGER NOT NULL REFERENCES inventory_counts (id) ON DELETE CASCADE,
+  product_id               INTEGER REFERENCES products (id) ON DELETE SET NULL,
+  product_name_snapshot    TEXT    NOT NULL,
+  name_search_snapshot     TEXT,
+  barcode_snapshot         TEXT,
+  unit_snapshot            TEXT    NOT NULL CHECK (unit_snapshot IN ('piece', 'kilo')),
+  system_qty_milli         INTEGER NOT NULL CHECK (system_qty_milli >= 0),
+  purchase_price_piasters  INTEGER NOT NULL CHECK (purchase_price_piasters >= 0),
+  counted_qty_milli        INTEGER CHECK (counted_qty_milli IS NULL OR counted_qty_milli >= 0),
+  counted_by_user_id       INTEGER,
+  counted_by_name          TEXT,
+  counted_at               TEXT,
+  adjustment_id            INTEGER,
+  UNIQUE (inventory_count_id, product_id)
+);
+CREATE INDEX IF NOT EXISTS inventory_count_lines_session_idx
+  ON inventory_count_lines (inventory_count_id, counted_qty_milli, product_name_snapshot);
+CREATE INDEX IF NOT EXISTS inventory_count_lines_barcode_idx
+  ON inventory_count_lines (inventory_count_id, barcode_snapshot);
+
+-- ---------------------------------------------------------------------------
 -- Stock adjustments (تسويات المخزون)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS stock_adjustments (
-  id          INTEGER PRIMARY KEY,
-  product_id  INTEGER NOT NULL REFERENCES products (id),
-  created_at  TEXT    NOT NULL,
-  delta_milli INTEGER NOT NULL,
-  reason      TEXT    NOT NULL CHECK (length(trim(reason)) > 0),
-  sale_id     INTEGER REFERENCES sales (id),
-  actor       TEXT
+  id                 INTEGER PRIMARY KEY,
+  product_id         INTEGER NOT NULL REFERENCES products (id),
+  created_at         TEXT    NOT NULL,
+  delta_milli        INTEGER NOT NULL,
+  reason             TEXT    NOT NULL CHECK (length(trim(reason)) > 0),
+  sale_id            INTEGER REFERENCES sales (id),
+  inventory_count_id INTEGER REFERENCES inventory_counts (id),
+  actor              TEXT
 );
+CREATE INDEX IF NOT EXISTS stock_adjustments_inventory_idx
+  ON stock_adjustments (inventory_count_id, product_id);
 
 CREATE VIEW IF NOT EXISTS customer_balances AS
 SELECT c.id AS customer_id, c.name_ar,

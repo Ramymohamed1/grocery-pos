@@ -6,6 +6,7 @@ import { initCredit, loadCredit } from './credit.js';
 import { initShift, loadShift, initReport, loadReport, initProducts, loadProducts } from './ops.js';
 import { renderLastSales } from './sale.js';
 import { initInvoices, loadInvoices } from './invoices.js';
+import { initInventory, loadInventory } from './inventory.js';
 
 export function initScreens() {
   initReturns();
@@ -14,6 +15,7 @@ export function initScreens() {
   initReport();
   initProducts();
   initInvoices();
+  initInventory();
 }
 
 export function refreshView(view) {
@@ -25,6 +27,7 @@ export function refreshView(view) {
     case 'invoices': loadInvoices(); break;
     case 'report': loadReport(); break;
     case 'products': loadProducts(); break;
+    case 'inventory': loadInventory(); break;
     default: break;
   }
 }

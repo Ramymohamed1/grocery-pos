@@ -110,6 +110,13 @@ function migrate(db) {
   db.exec('CREATE TABLE IF NOT EXISTS product_id_seq (id INTEGER PRIMARY KEY CHECK (id = 1), next_id INTEGER NOT NULL)');
   db.exec('INSERT OR IGNORE INTO product_id_seq (id, next_id) SELECT 1, COALESCE(MAX(id), 0) + 1 FROM products');
 
+  // v3: جرد كامل للمحل — الجداول نفسها بتتعمل من schema.sql، والعمود ده
+  // لازم يتزود على قواعد قديمة جدول التسويات فيها موجود من قبل الجرد.
+  if (!cols('stock_adjustments').includes('inventory_count_id')) {
+    db.exec('ALTER TABLE stock_adjustments ADD COLUMN inventory_count_id INTEGER REFERENCES inventory_counts (id)');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS stock_adjustments_inventory_idx ON stock_adjustments (inventory_count_id, product_id)');
+
   purgeTombstones(db);
   purgeIdempotencyKeys(db);
   ensureNameSearch(db);
@@ -122,7 +129,7 @@ export function purgeIdempotencyKeys(db, days = 7) {
   db.prepare('DELETE FROM idempotency_keys WHERE created_at < ?').run(cutoff);
 }
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** meta: هوية القاعدة، أول إقلاع، عدد الإقلاعات، آخر كتابة، نسخة المخطط */
 export function initMeta(db) {

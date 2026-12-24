@@ -63,6 +63,7 @@
       <button class="tab" data-view="invoices" role="tab"><svg><use href="#i-receipt"/></svg><span>الفواتير</span></button>
       <button class="tab" data-view="report" role="tab"><svg><use href="#i-chart"/></svg><span>التقرير</span></button>
       <button class="tab" data-view="products" role="tab"><svg><use href="#i-box"/></svg><span>الأصناف</span></button>
+      <button class="tab" data-view="inventory" role="tab"><svg><use href="#i-receipt"/></svg><span>الجرد</span></button>
     </nav>
 
     <div class="topmeta">
@@ -413,6 +414,26 @@
       </div>
 
       <div class="inv-pager" id="prodPager" hidden></div>
+    </section>
+
+    <!-- ======================= الجرد الكامل ======================= -->
+    <section class="view" data-view="inventory">
+      <div class="page-head">
+        <div>
+          <h2>جرد كامل للمحل</h2>
+          <p>ابدأ جلسة، عدّ بالباركود أو البحث، واحفظ أول بأول. الكاشير يعدّ، والمدير يعتمد التسويات.</p>
+        </div>
+        <div class="page-head-actions">
+          <label class="inline-field">
+            <span>جلسات الجرد</span>
+            <select id="inventoryHistory" class="input" aria-label="جلسات الجرد"></select>
+          </label>
+          <button class="btn btn-ghost" id="inventoryRefreshBtn">تحديث</button>
+          <button class="btn btn-primary" id="inventoryStartBtn">بدء جرد كامل</button>
+        </div>
+      </div>
+      <div id="inventoryBody"></div>
+      <div class="inv-pager" id="inventoryPager" hidden></div>
     </section>
 
   </main>

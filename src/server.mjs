@@ -945,6 +945,8 @@ route('GET', '/api/admin/health', () => {
         returns: count('returns'),
         shifts: count('shifts'),
         product_tombstones: count('product_tombstones'),
+        inventory_counts: count('inventory_counts'),
+        inventory_count_lines: count('inventory_count_lines'),
       },
     },
     mount: {
@@ -1294,6 +1296,516 @@ route('POST', '/api/products/:id/adjust', ({ params, body, user }) => {
     run(db, 'UPDATE products SET stock_milli = stock_milli + ?, updated_at = ? WHERE id = ?', delta, nowIso(), id);
     return { product: stripInternal(getProduct(id)) };
   });
+});
+
+// --- full-store inventory count (جرد كامل للمحل) --------------------------
+// الكاشير يبدأ ويعدّ ويحفظ؛ المدير بس يعتمد أو يلغي أو يصدّر أسعار الشراء.
+// العدّ نفسه ما بيلمسش المخزون. الاعتماد معاملة واحدة: لو أي صنف هيتطبق
+// مخزونه اتغير بعد snapshot الجرد (بيع/مرتجع/تسوية)، بنرفض الكل بدل ما
+// نمسح حركة حقيقية برقم عدّ قديم.
+const INVENTORY_STATUSES = new Set(['open', 'approved', 'cancelled']);
+
+function inventoryActor(user) {
+  return {
+    id: user ? user.id : null,
+    name: user ? String(user.display_name || user.username).slice(0, 80) : actorName(null, null),
+  };
+}
+
+function inventoryIsManager(user) {
+  // user=null لا يحصل إلا لو auth مقفول صراحة في التطوير/الاختبارات القديمة؛
+  // مع auth شغال الـdispatcher بيرفض المجهول والكاشير قبل ما يوصل هنا.
+  return !user || user.role === 'manager';
+}
+
+function inventoryValuePiasters(qtyMilli, purchasePricePiasters) {
+  return Math.round((Number(qtyMilli || 0) * Number(purchasePricePiasters || 0)) / 1000);
+}
+
+function inventorySummary(countId) {
+  const row = get(db, `
+    SELECT
+      COUNT(*) AS total_lines,
+      COALESCE(SUM(CASE WHEN l.counted_qty_milli IS NOT NULL THEN 1 ELSE 0 END), 0) AS counted_lines,
+      COALESCE(SUM(CASE WHEN l.counted_qty_milli IS NOT NULL
+                          AND l.counted_qty_milli <> l.system_qty_milli THEN 1 ELSE 0 END), 0) AS difference_lines,
+      COALESCE(SUM(CASE WHEN p.id IS NULL OR p.stock_milli <> l.system_qty_milli THEN 1 ELSE 0 END), 0) AS conflict_lines,
+      COALESCE(SUM(CAST(ROUND(l.system_qty_milli * l.purchase_price_piasters / 1000.0) AS INTEGER)), 0) AS system_value_piasters,
+      COALESCE(SUM(CASE WHEN l.counted_qty_milli IS NULL THEN 0
+                        ELSE CAST(ROUND(l.counted_qty_milli * l.purchase_price_piasters / 1000.0) AS INTEGER) END), 0) AS counted_value_piasters,
+      COALESCE(SUM(CASE WHEN l.counted_qty_milli IS NOT NULL AND l.counted_qty_milli < l.system_qty_milli
+                        THEN CAST(ROUND((l.system_qty_milli - l.counted_qty_milli) * l.purchase_price_piasters / 1000.0) AS INTEGER)
+                        ELSE 0 END), 0) AS shortage_value_piasters,
+      COALESCE(SUM(CASE WHEN l.counted_qty_milli IS NOT NULL AND l.counted_qty_milli > l.system_qty_milli
+                        THEN CAST(ROUND((l.counted_qty_milli - l.system_qty_milli) * l.purchase_price_piasters / 1000.0) AS INTEGER)
+                        ELSE 0 END), 0) AS surplus_value_piasters
+    FROM inventory_count_lines l
+    LEFT JOIN products p ON p.id = l.product_id
+    WHERE l.inventory_count_id = ?`, countId);
+  const total = Number(row.total_lines || 0);
+  const counted = Number(row.counted_lines || 0);
+  return {
+    total_lines: total,
+    counted_lines: counted,
+    uncounted_lines: total - counted,
+    difference_lines: Number(row.difference_lines || 0),
+    conflict_lines: Number(row.conflict_lines || 0),
+    system_value_piasters: Number(row.system_value_piasters || 0),
+    counted_value_piasters: Number(row.counted_value_piasters || 0),
+    shortage_value_piasters: Number(row.shortage_value_piasters || 0),
+    surplus_value_piasters: Number(row.surplus_value_piasters || 0),
+    net_difference_piasters: Number(row.surplus_value_piasters || 0) - Number(row.shortage_value_piasters || 0),
+  };
+}
+
+function inventorySessionView(row, user) {
+  if (!row) return null;
+  const summary = inventorySummary(row.id);
+  const view = {
+    id: row.id,
+    status: row.status,
+    note: row.note,
+    created_at: row.created_at,
+    created_at_local: fmtCairo(row.created_at),
+    created_by_user_id: row.created_by_user_id,
+    created_by_name: row.created_by_name,
+    approved_at: row.approved_at,
+    approved_at_local: row.approved_at ? fmtCairo(row.approved_at) : null,
+    approved_by_user_id: row.approved_by_user_id,
+    approved_by_name: row.approved_by_name,
+    cancelled_at: row.cancelled_at,
+    cancelled_at_local: row.cancelled_at ? fmtCairo(row.cancelled_at) : null,
+    cancelled_by_user_id: row.cancelled_by_user_id,
+    cancelled_by_name: row.cancelled_by_name,
+    uncounted_policy: row.uncounted_policy,
+    updated_at: row.updated_at,
+    total_lines: summary.total_lines,
+    counted_lines: summary.counted_lines,
+    uncounted_lines: summary.uncounted_lines,
+    difference_lines: summary.difference_lines,
+    conflict_lines: summary.conflict_lines,
+  };
+  if (inventoryIsManager(user)) {
+    view.system_value_piasters = summary.system_value_piasters;
+    view.counted_value_piasters = summary.counted_value_piasters;
+    view.shortage_value_piasters = summary.shortage_value_piasters;
+    view.surplus_value_piasters = summary.surplus_value_piasters;
+    view.net_difference_piasters = summary.net_difference_piasters;
+  }
+  return view;
+}
+
+function getInventoryCount(id) {
+  return get(db, 'SELECT * FROM inventory_counts WHERE id = ?', id);
+}
+
+function requireInventoryCount(id) {
+  const row = getInventoryCount(id);
+  if (!row) throw new ApiError(404, 'inventory_count_not_found', 'جلسة الجرد دي مش موجودة.');
+  return row;
+}
+
+function requireOpenInventoryCount(id) {
+  const row = requireInventoryCount(id);
+  if (row.status !== 'open') {
+    throw new ApiError(409, 'inventory_count_not_open', 'جلسة الجرد دي مقفولة ومش قابلة للتعديل.');
+  }
+  return row;
+}
+
+function inventoryLineView(row, user) {
+  const counted = row.counted_qty_milli == null ? null : Number(row.counted_qty_milli);
+  const system = Number(row.system_qty_milli || 0);
+  const current = row.current_stock_milli == null ? null : Number(row.current_stock_milli);
+  const view = {
+    id: row.id,
+    inventory_count_id: row.inventory_count_id,
+    product_id: row.product_id,
+    name_ar: row.product_name_snapshot,
+    barcode: row.barcode_snapshot,
+    unit: row.unit_snapshot,
+    system_qty_milli: system,
+    current_stock_milli: current,
+    counted_qty_milli: counted,
+    difference_milli: counted == null ? null : counted - system,
+    stock_changed: current == null || current !== system,
+    counted_by_user_id: row.counted_by_user_id,
+    counted_by_name: row.counted_by_name,
+    counted_at: row.counted_at,
+    counted_at_local: row.counted_at ? fmtCairo(row.counted_at) : null,
+    adjustment_id: row.adjustment_id,
+  };
+  if (inventoryIsManager(user)) {
+    view.purchase_price_piasters = Number(row.purchase_price_piasters || 0);
+    view.system_value_piasters = inventoryValuePiasters(system, row.purchase_price_piasters);
+    view.counted_value_piasters = counted == null ? null : inventoryValuePiasters(counted, row.purchase_price_piasters);
+    view.difference_value_piasters = counted == null ? null
+      : inventoryValuePiasters(counted - system, row.purchase_price_piasters);
+  }
+  return view;
+}
+
+function inventoryLineByProduct(countId, productId) {
+  return get(db, `
+    SELECT l.*, p.stock_milli AS current_stock_milli
+      FROM inventory_count_lines l
+      LEFT JOIN products p ON p.id = l.product_id
+     WHERE l.inventory_count_id = ? AND l.product_id = ?`, countId, productId);
+}
+
+function saveInventoryCountedQty(countId, productId, countedQtyMilli, user) {
+  const actor = inventoryActor(user);
+  const now = nowIso();
+  const info = run(db, `
+    UPDATE inventory_count_lines
+       SET counted_qty_milli = ?, counted_by_user_id = ?, counted_by_name = ?, counted_at = ?
+     WHERE inventory_count_id = ? AND product_id = ?`,
+    countedQtyMilli, actor.id, actor.name, countedQtyMilli == null ? null : now, countId, productId);
+  if (!info.changes) {
+    throw new ApiError(404, 'inventory_line_not_found', 'الصنف ده مش داخل جلسة الجرد دي.');
+  }
+  run(db, 'UPDATE inventory_counts SET updated_at = ? WHERE id = ?', now, countId);
+  return inventoryLineView(inventoryLineByProduct(countId, productId), user);
+}
+
+route('GET', '/api/inventory-counts', ({ query, user }) => {
+  const status = String(query.get('status') || '').trim();
+  if (status && !INVENTORY_STATUSES.has(status)) {
+    throw bad('invalid_inventory_status', 'حالة الجرد لازم تكون open أو approved أو cancelled.');
+  }
+  const limitRaw = query.get('limit');
+  const limit = limitRaw == null || limitRaw === '' ? 50
+    : Math.min(200, Math.max(1, needInt(limitRaw, 'limit', { min: 1, max: 200 })));
+  const rows = status
+    ? all(db, 'SELECT * FROM inventory_counts WHERE status = ? ORDER BY id DESC LIMIT ?', status, limit)
+    : all(db, 'SELECT * FROM inventory_counts ORDER BY id DESC LIMIT ?', limit);
+  const open = get(db, "SELECT * FROM inventory_counts WHERE status = 'open' ORDER BY id DESC LIMIT 1");
+  return {
+    count: rows.length,
+    open_count_id: open ? open.id : null,
+    inventory_counts: rows.map((row) => inventorySessionView(row, user)),
+  };
+});
+
+route('POST', '/api/inventory-counts', ({ body, user }) => {
+  const note = body.note == null || String(body.note).trim() === ''
+    ? null : needText(body.note, 'note', { max: 300 });
+  const actor = inventoryActor(user);
+  const now = nowIso();
+  return tx(db, () => {
+    const open = get(db, "SELECT id FROM inventory_counts WHERE status = 'open' ORDER BY id DESC LIMIT 1");
+    if (open) {
+      throw new ApiError(409, 'inventory_count_already_open',
+        `فيه جلسة جرد مفتوحة بالفعل (#${open.id}). كمّلها أو خلي المدير يلغيها قبل بدء جلسة جديدة.`);
+    }
+    const info = run(db, `
+      INSERT INTO inventory_counts
+        (status, note, created_at, created_by_user_id, created_by_name, updated_at)
+      VALUES ('open', ?, ?, ?, ?, ?)`, note, now, actor.id, actor.name, now);
+    const id = Number(info.lastInsertRowid);
+    run(db, `
+      INSERT INTO inventory_count_lines
+        (inventory_count_id, product_id, product_name_snapshot, name_search_snapshot,
+         barcode_snapshot, unit_snapshot, system_qty_milli, purchase_price_piasters)
+      SELECT ?, id, name_ar, name_search, barcode, unit, stock_milli, purchase_price_piasters
+        FROM products
+       WHERE is_active = 1
+       ORDER BY name_ar, id`, id);
+    const summary = inventorySummary(id);
+    run(db, `
+      UPDATE inventory_counts
+         SET total_lines = ?, system_value_piasters = ?, updated_at = ?
+       WHERE id = ?`, summary.total_lines, summary.system_value_piasters, now, id);
+    audit(db, {
+      user, action: 'inventory_count_started', entity: 'inventory_count', entityId: id,
+      details: { total_lines: summary.total_lines, note },
+    });
+    return { inventory_count: inventorySessionView(getInventoryCount(id), user) };
+  });
+});
+
+route('GET', '/api/inventory-counts/:id', ({ params, query, user }) => {
+  const id = needInt(params.id, 'id', { min: 1 });
+  const session = requireInventoryCount(id);
+  const filter = String(query.get('filter') || 'all').trim();
+  if (!['all', 'counted', 'uncounted', 'differences', 'conflicts'].includes(filter)) {
+    throw bad('invalid_inventory_filter', 'فلتر الجرد غير معروف.');
+  }
+  const page = Math.max(1, needInt(query.get('page') || 1, 'page', { min: 1, max: 1000000 }));
+  const perPage = Math.min(200, Math.max(1, needInt(query.get('per_page') || 100, 'per_page', { min: 1, max: 200 })));
+  const q = String(query.get('q') || '').trim();
+  const tokens = searchTokens(q);
+  const where = ['l.inventory_count_id = ?'];
+  const args = [id];
+  if (filter === 'counted') where.push('l.counted_qty_milli IS NOT NULL');
+  if (filter === 'uncounted') where.push('l.counted_qty_milli IS NULL');
+  if (filter === 'differences') {
+    where.push('l.counted_qty_milli IS NOT NULL AND l.counted_qty_milli <> l.system_qty_milli');
+  }
+  if (filter === 'conflicts') where.push('(p.id IS NULL OR p.stock_milli <> l.system_qty_milli)');
+  if (tokens.length) {
+    const conds = tokens.map(() => 'l.name_search_snapshot LIKE ?').join(' AND ');
+    where.push(`((${conds}) OR l.barcode_snapshot LIKE ?)`);
+    for (const token of tokens) args.push(`%${token}%`);
+    args.push(`${q}%`);
+  }
+  const whereSql = where.join(' AND ');
+  const total = get(db, `
+    SELECT COUNT(*) AS n
+      FROM inventory_count_lines l
+      LEFT JOIN products p ON p.id = l.product_id
+     WHERE ${whereSql}`, ...args).n;
+  const pages = Math.max(1, Math.ceil(total / perPage));
+  const rows = page > pages ? [] : all(db, `
+    SELECT l.*, p.stock_milli AS current_stock_milli
+      FROM inventory_count_lines l
+      LEFT JOIN products p ON p.id = l.product_id
+     WHERE ${whereSql}
+     ORDER BY (l.barcode_snapshot = ?) DESC, l.product_name_snapshot, l.id
+     LIMIT ? OFFSET ?`, ...args, q, perPage, (page - 1) * perPage);
+  return {
+    inventory_count: inventorySessionView(session, user),
+    page,
+    per_page: perPage,
+    pages,
+    total_count: total,
+    lines: rows.map((row) => inventoryLineView(row, user)),
+  };
+});
+
+route('PUT', '/api/inventory-counts/:id/lines/:product_id', ({ params, body, user }) => {
+  const id = needInt(params.id, 'id', { min: 1 });
+  const productId = needInt(params.product_id, 'product_id', { min: 1 });
+  requireOpenInventoryCount(id);
+  if (!Object.prototype.hasOwnProperty.call(body, 'counted_qty_milli')) {
+    throw bad('missing_counted_qty_milli', 'ابعت counted_qty_milli، أو null لمسح العدّ.');
+  }
+  const counted = body.counted_qty_milli == null
+    ? null : needInt(body.counted_qty_milli, 'counted_qty_milli', { min: 0, max: 1000000000 });
+  return tx(db, () => {
+    requireOpenInventoryCount(id);
+    const line = saveInventoryCountedQty(id, productId, counted, user);
+    return { line, inventory_count: inventorySessionView(getInventoryCount(id), user) };
+  });
+});
+
+route('POST', '/api/inventory-counts/:id/count-by-barcode', ({ params, body, user }) => {
+  const id = needInt(params.id, 'id', { min: 1 });
+  requireOpenInventoryCount(id);
+  const barcode = needText(body.barcode, 'barcode', { max: 80 });
+  const hasQty = Object.prototype.hasOwnProperty.call(body, 'counted_qty_milli')
+    && body.counted_qty_milli != null;
+  const requestedQty = hasQty
+    ? needInt(body.counted_qty_milli, 'counted_qty_milli', { min: 0, max: 1000000000 }) : null;
+  return tx(db, () => {
+    requireOpenInventoryCount(id);
+    const row = get(db, `
+      SELECT l.*, p.stock_milli AS current_stock_milli
+        FROM inventory_count_lines l
+        LEFT JOIN products p ON p.id = l.product_id
+       WHERE l.inventory_count_id = ? AND l.barcode_snapshot = ?`, id, barcode);
+    if (!row) {
+      throw new ApiError(404, 'inventory_line_not_found', 'الباركود ده مش داخل جلسة الجرد دي.');
+    }
+    let counted = requestedQty;
+    if (counted == null) {
+      if (row.unit_snapshot !== 'piece') {
+        throw bad('missing_counted_qty_milli', 'الصنف بالكيلو: اكتب الوزن الفعلي قبل الحفظ.');
+      }
+      counted = Number(row.counted_qty_milli || 0) + 1000;
+    }
+    const line = saveInventoryCountedQty(id, row.product_id, counted, user);
+    return { line, inventory_count: inventorySessionView(getInventoryCount(id), user) };
+  });
+});
+
+route('POST', '/api/inventory-counts/:id/uncounted-zero', ({ params, body, user }) => {
+  const id = needInt(params.id, 'id', { min: 1 });
+  requireOpenInventoryCount(id);
+  if (body.confirm !== true && body.confirm !== 1 && body.confirm !== 'true') {
+    throw bad('missing_confirm', 'لازم تأكيد صريح قبل اعتبار غير المعدود صفر.');
+  }
+  const actor = inventoryActor(user);
+  const now = nowIso();
+  return tx(db, () => {
+    requireOpenInventoryCount(id);
+    const info = run(db, `
+      UPDATE inventory_count_lines
+         SET counted_qty_milli = 0, counted_by_user_id = ?, counted_by_name = ?, counted_at = ?
+       WHERE inventory_count_id = ? AND counted_qty_milli IS NULL`,
+      actor.id, actor.name, now, id);
+    run(db, 'UPDATE inventory_counts SET updated_at = ? WHERE id = ?', now, id);
+    audit(db, {
+      user, action: 'inventory_uncounted_marked_zero', entity: 'inventory_count', entityId: id,
+      details: { lines: Number(info.changes || 0) },
+    });
+    return {
+      marked_zero: Number(info.changes || 0),
+      inventory_count: inventorySessionView(getInventoryCount(id), user),
+    };
+  });
+});
+
+route('POST', '/api/inventory-counts/:id/approve', ({ params, body, user, req }) => {
+  const id = needInt(params.id, 'id', { min: 1 });
+  const policyRaw = body.uncounted_policy == null ? '' : String(body.uncounted_policy).trim();
+  if (policyRaw && !['keep', 'zero'].includes(policyRaw)) {
+    throw bad('invalid_uncounted_policy', 'اختيار غير المعدود لازم يكون keep أو zero.');
+  }
+  const actor = inventoryActor(user);
+  const now = nowIso();
+  return tx(db, () => {
+    const session = requireInventoryCount(id);
+    if (session.status !== 'open') {
+      throw new ApiError(409, 'inventory_count_not_open', 'جلسة الجرد دي اتقفلت قبل كده ومش هتتعتمد مرتين.');
+    }
+    const before = inventorySummary(id);
+    if (before.uncounted_lines > 0 && !policyRaw) {
+      throw new ApiError(409, 'inventory_uncounted_policy_required',
+        `فيه ${before.uncounted_lines} صنف غير معدود. اختار صراحة: يفضل زي النظام (keep) ولا يبقى صفر (zero).`);
+    }
+    const policy = policyRaw || 'keep';
+    if (policy === 'zero' && before.uncounted_lines > 0) {
+      run(db, `
+        UPDATE inventory_count_lines
+           SET counted_qty_milli = 0, counted_by_user_id = ?, counted_by_name = ?, counted_at = ?
+         WHERE inventory_count_id = ? AND counted_qty_milli IS NULL`,
+        actor.id, actor.name, now, id);
+    }
+
+    const lines = all(db, `
+      SELECT l.*, p.stock_milli AS current_stock_milli, p.is_active AS product_is_active
+        FROM inventory_count_lines l
+        LEFT JOIN products p ON p.id = l.product_id
+       WHERE l.inventory_count_id = ? AND l.counted_qty_milli IS NOT NULL
+       ORDER BY l.id`, id);
+    const conflicts = lines.filter((line) => line.current_stock_milli == null
+      || Number(line.current_stock_milli) !== Number(line.system_qty_milli));
+    if (conflicts.length) {
+      const names = conflicts.slice(0, 5).map((line) => `«${line.product_name_snapshot}»`).join('، ');
+      throw new ApiError(409, 'inventory_stock_changed',
+        `المخزون اتغير أثناء الجرد في ${conflicts.length} صنف (${names}${conflicts.length > 5 ? '…' : ''}). الاعتماد وقف كله، راجع العدّ أو الغي الجلسة وابدأ snapshot جديد.`);
+    }
+
+    let adjustments = 0;
+    for (const line of lines) {
+      const delta = Number(line.counted_qty_milli) - Number(line.system_qty_milli);
+      if (delta === 0) continue;
+      const info = run(db, `
+        INSERT INTO stock_adjustments
+          (product_id, created_at, delta_milli, reason, inventory_count_id, actor)
+        VALUES (?, ?, ?, ?, ?, ?)`,
+        line.product_id, now, delta, `جرد كامل للمحل #${id}`, id, actor.name);
+      run(db, 'UPDATE products SET stock_milli = ?, updated_at = ? WHERE id = ?',
+        Number(line.counted_qty_milli), now, line.product_id);
+      run(db, 'UPDATE inventory_count_lines SET adjustment_id = ? WHERE id = ?',
+        Number(info.lastInsertRowid), line.id);
+      adjustments += 1;
+    }
+
+    const summary = inventorySummary(id);
+    run(db, `
+      UPDATE inventory_counts
+         SET status = 'approved', approved_at = ?, approved_by_user_id = ?, approved_by_name = ?,
+             uncounted_policy = ?, total_lines = ?, counted_lines = ?, difference_lines = ?,
+             system_value_piasters = ?, counted_value_piasters = ?, shortage_value_piasters = ?,
+             surplus_value_piasters = ?, net_difference_piasters = ?, updated_at = ?
+       WHERE id = ? AND status = 'open'`,
+      now, actor.id, actor.name, policy, summary.total_lines, summary.counted_lines,
+      summary.difference_lines, summary.system_value_piasters, summary.counted_value_piasters,
+      summary.shortage_value_piasters, summary.surplus_value_piasters,
+      summary.net_difference_piasters, now, id);
+    audit(db, {
+      user, action: 'inventory_count_approved', entity: 'inventory_count', entityId: id,
+      details: {
+        uncounted_policy: policy,
+        adjustments,
+        counted_lines: summary.counted_lines,
+        uncounted_lines: summary.uncounted_lines,
+        difference_lines: summary.difference_lines,
+        shortage_value_piasters: summary.shortage_value_piasters,
+        surplus_value_piasters: summary.surplus_value_piasters,
+        net_difference_piasters: summary.net_difference_piasters,
+      },
+      ip: req.socket && req.socket.remoteAddress,
+    });
+    return {
+      approved: true,
+      adjustments,
+      inventory_count: inventorySessionView(getInventoryCount(id), user),
+    };
+  });
+});
+
+route('POST', '/api/inventory-counts/:id/cancel', ({ params, body, user, req }) => {
+  const id = needInt(params.id, 'id', { min: 1 });
+  const actor = inventoryActor(user);
+  const now = nowIso();
+  return tx(db, () => {
+    const session = requireInventoryCount(id);
+    if (session.status !== 'open') {
+      throw new ApiError(409, 'inventory_count_not_open', 'جلسة الجرد دي مقفولة ومش هتتلغي تاني.');
+    }
+    const summary = inventorySummary(id);
+    run(db, `
+      UPDATE inventory_counts
+         SET status = 'cancelled', cancelled_at = ?, cancelled_by_user_id = ?,
+             cancelled_by_name = ?, total_lines = ?, counted_lines = ?, difference_lines = ?,
+             system_value_piasters = ?, counted_value_piasters = ?, shortage_value_piasters = ?,
+             surplus_value_piasters = ?, net_difference_piasters = ?, updated_at = ?
+       WHERE id = ? AND status = 'open'`,
+      now, actor.id, actor.name, summary.total_lines, summary.counted_lines,
+      summary.difference_lines, summary.system_value_piasters, summary.counted_value_piasters,
+      summary.shortage_value_piasters, summary.surplus_value_piasters,
+      summary.net_difference_piasters, now, id);
+    audit(db, {
+      user, action: 'inventory_count_cancelled', entity: 'inventory_count', entityId: id,
+      details: {
+        counted_lines: summary.counted_lines,
+        uncounted_lines: summary.uncounted_lines,
+        reason: body.reason ? String(body.reason).slice(0, 300) : null,
+      },
+      ip: req.socket && req.socket.remoteAddress,
+    });
+    return { cancelled: true, inventory_count: inventorySessionView(getInventoryCount(id), user) };
+  });
+});
+
+route('GET', '/api/inventory-counts/:id/export', ({ params, user }) => {
+  const id = needInt(params.id, 'id', { min: 1 });
+  const session = requireInventoryCount(id);
+  const rows = all(db, `
+    SELECT l.*, p.stock_milli AS current_stock_milli
+      FROM inventory_count_lines l
+      LEFT JOIN products p ON p.id = l.product_id
+     WHERE l.inventory_count_id = ?
+     ORDER BY l.product_name_snapshot, l.id`, id);
+  const csvCell = (value) => {
+    const s = value == null ? '' : String(value);
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const qty = (milli) => milli == null ? '' : String(Number(milli) / 1000);
+  const egpValue = (piasters) => piasters == null ? '' : (Number(piasters) / 100).toFixed(2);
+  const header = [
+    'رقم الجرد', 'الحالة', 'الصنف', 'الباركود', 'الوحدة', 'كمية النظام',
+    'الكمية الحالية', 'العد الفعلي', 'فرق الكمية', 'سعر الشراء بالجنيه',
+    'قيمة فرق الشراء بالجنيه', 'عدّه', 'وقت العد',
+  ];
+  const lines = rows.map((row) => {
+    const view = inventoryLineView(row, user);
+    return [
+      id, session.status, view.name_ar, view.barcode || '', view.unit === 'kilo' ? 'كيلو' : 'قطعة',
+      qty(view.system_qty_milli), qty(view.current_stock_milli), qty(view.counted_qty_milli),
+      qty(view.difference_milli), egpValue(view.purchase_price_piasters),
+      egpValue(view.difference_value_piasters), view.counted_by_name || '', view.counted_at || '',
+    ].map(csvCell).join(',');
+  });
+  return {
+    filename: `inventory-count-${id}.csv`,
+    content_type: 'text/csv; charset=utf-8',
+    csv: '\uFEFF' + [header.map(csvCell).join(','), ...lines].join('\r\n') + '\r\n',
+    inventory_count: inventorySessionView(session, user),
+  };
 });
 
 // --- sales -----------------------------------------------------------------
@@ -1788,6 +2300,15 @@ const PERM_BY_ROUTE = {
   'PUT /api/settings': 'manage',
   'GET /api/price-history': 'manage',
   'GET /api/report/daily': 'manage',
+  'GET /api/inventory-counts': 'inventory_count',
+  'POST /api/inventory-counts': 'inventory_count',
+  'GET /api/inventory-counts/:id': 'inventory_count',
+  'PUT /api/inventory-counts/:id/lines/:product_id': 'inventory_count',
+  'POST /api/inventory-counts/:id/count-by-barcode': 'inventory_count',
+  'POST /api/inventory-counts/:id/uncounted-zero': 'inventory_count',
+  'POST /api/inventory-counts/:id/approve': 'inventory_manage',
+  'POST /api/inventory-counts/:id/cancel': 'inventory_manage',
+  'GET /api/inventory-counts/:id/export': 'inventory_manage',
   'GET /api/admin/health': 'manage',
   'GET /api/admin/backups': 'manage',
   'POST /api/admin/demo-reset': 'manage',

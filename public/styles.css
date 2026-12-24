@@ -1225,3 +1225,49 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 }
 #demoBanner[hidden] { display: none; }
 [data-theme="dark"] #demoBanner { background: #a85c00; }
+
+/* ---------------------------------------------------------- الجرد الكامل --- */
+.inventory-session { display: flex; flex-direction: column; gap: 16px; }
+.inventory-session-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.inventory-session-head h3 { margin: 0 0 4px; font-size: 20px; }
+.inventory-session-head p { margin: 2px 0; font-size: 13px; }
+.inventory-open-pill { background: var(--brand-soft); border-color: var(--ok-line); color: var(--brand-dark); font-weight: 700; }
+.inventory-progress { height: 10px; overflow: hidden; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); }
+.inventory-progress span { display: block; height: 100%; background: var(--accent); transition: width .2s ease; }
+.inventory-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.inventory-alert { padding: 12px 14px; border: 1px solid var(--warn-line); border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 13.5px; line-height: 1.7; }
+.inventory-tools { display: grid; grid-template-columns: minmax(220px, 1.3fr) minmax(180px, 1fr) auto; gap: 12px; align-items: end; }
+.inventory-scan-btn { min-height: 52px; }
+.inventory-list-tools { display: flex; align-items: end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.inventory-search-field { flex: 1 1 280px; max-width: 520px; }
+.inventory-lines { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.inventory-line { display: grid; grid-template-columns: minmax(190px, 1.6fr) minmax(110px, .7fr) minmax(150px, .9fr) minmax(120px, .8fr) auto; gap: 14px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.inventory-line:last-child { border-bottom: 0; }
+.inventory-line.is-uncounted { background: var(--surface-2); }
+.inventory-line.is-conflict { box-shadow: inset 4px 0 0 var(--warn); }
+.inventory-line-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.inventory-line-main strong { overflow-wrap: anywhere; }
+.inventory-line-main small, .inventory-line-qty span, .inventory-line-diff span, .inventory-line-diff small { color: var(--muted); font-size: 12px; }
+.inventory-conflict-note { color: var(--warn) !important; font-weight: 700; }
+.inventory-line-qty, .inventory-line-diff { display: flex; flex-direction: column; gap: 3px; font-variant-numeric: tabular-nums; }
+.inventory-line-diff.is-short b { color: var(--danger); }
+.inventory-line-diff.is-surplus b { color: var(--brand); }
+.inventory-line-diff.is-match b { color: var(--muted); }
+.inventory-count-field { margin: 0; }
+.inventory-count-field .input { min-height: 48px; font-size: 16px; font-weight: 700; }
+.inventory-clear { white-space: nowrap; }
+.inventory-actions { display: flex; flex-direction: column; gap: 14px; border-top: 1px solid var(--line); padding-top: 16px; }
+.inventory-action-buttons, .inventory-manager-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.inventory-review { display: flex; flex-direction: column; gap: 12px; }
+.inventory-uncounted-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; border: 1px solid var(--warn-line); border-radius: 12px; background: var(--warn-soft); }
+.inventory-manager-actions .btn { flex: 1 1 220px; min-height: 52px; }
+@media (max-width: 900px) {
+  .inventory-tools { grid-template-columns: 1fr; }
+  .inventory-line { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main diff" "system count" "clear clear"; gap: 10px; }
+  .inventory-line-main { grid-area: main; }
+  .inventory-line-qty { grid-area: system; }
+  .inventory-count-field { grid-area: count; }
+  .inventory-line-diff { grid-area: diff; text-align: end; }
+  .inventory-clear { grid-area: clear; justify-self: start; }
+  .inventory-action-buttons .btn, .inventory-manager-actions .btn { flex: 1 1 100%; }
+}
