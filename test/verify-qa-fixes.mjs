@@ -117,7 +117,7 @@ lines.push('\n٥) تعديل الصنف مش بيكتب المخزون بالر�
     name_ar: p.name_ar, barcode: p.barcode, unit: p.unit,
     purchase_price_piasters: p.purchase_price_piasters, sale_price_piasters: p.sale_price_piasters,
     stock_milli: p.stock_milli + 5000, min_stock_milli: p.min_stock_milli,
-    tracks_serial: p.tracks_serial, warranty_months: p.warranty_months, is_spice: p.is_spice, is_active: p.is_active,
+    tracks_serial: p.tracks_serial, warranty_months: p.warranty_months, is_active: p.is_active,
   });
   check('تغيير المخزون من PUT مرفوض 409 stock_requires_adjustment',
     stale.status === 409 && stale.data?.error?.code === 'stock_requires_adjustment', `status=${stale.status}`);
@@ -125,7 +125,7 @@ lines.push('\n٥) تعديل الصنف مش بيكتب المخزون بالر�
     name_ar: p.name_ar, barcode: p.barcode, unit: p.unit,
     purchase_price_piasters: p.purchase_price_piasters, sale_price_piasters: p.sale_price_piasters + 1,
     stock_milli: p.stock_milli, min_stock_milli: p.min_stock_milli,
-    tracks_serial: p.tracks_serial, warranty_months: p.warranty_months, is_spice: p.is_spice, is_active: p.is_active,
+    tracks_serial: p.tracks_serial, warranty_months: p.warranty_months, is_active: p.is_active,
   });
   check('تعديل السعر مع نفس المخزون بينجح', okPut.status === 200 && okPut.data?.product?.sale_price_piasters === p.sale_price_piasters + 1);
   const after = (await get('/api/products/1')).data.product;

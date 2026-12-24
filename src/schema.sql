@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS products (
   -- الأجهزة: سيريال وضمان
   tracks_serial           INTEGER NOT NULL DEFAULT 0 CHECK (tracks_serial IN (0, 1)),
   warranty_months         INTEGER NOT NULL DEFAULT 0 CHECK (warranty_months >= 0),
-  -- العطارة: تصنيف للفلترة السريعة
+  -- عمود تاريخي للتوافق مع قواعد قديمة؛ المنتج الحالي لا يستخدمه ولا يعرضه
   is_spice                INTEGER NOT NULL DEFAULT 0 CHECK (is_spice IN (0, 1)),
   is_active               INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
   created_at              TEXT    NOT NULL,
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 );
 CREATE INDEX IF NOT EXISTS idempotency_keys_created_idx ON idempotency_keys (created_at);
 
--- أسعار حسب الوزن (العطارة): من كمية كذا، سعر الكيلو كذا
+-- جدول تاريخي للتوافق مع قواعد قديمة؛ البيع الحالي بسعر كيلو واحد ولا يقرأه
 CREATE TABLE IF NOT EXISTS product_tiers (
   id                  INTEGER PRIMARY KEY,
   product_id          INTEGER NOT NULL REFERENCES products (id) ON DELETE CASCADE,

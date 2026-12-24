@@ -347,7 +347,6 @@ export function initProducts() {
     loadProducts();
   }, 250));
   $('#lowOnly').addEventListener('change', () => { prodUi.page = 1; loadProducts(); });
-  $('#spiceOnly').addEventListener('change', () => { prodUi.page = 1; loadProducts(); });
   $('#addProductBtn').addEventListener('click', () => productModal(null));
   $('#priceLogBtn').addEventListener('click', () => priceLogModal(null));
   $('#serialSearch').addEventListener('input', debounce(serialSearch, 220));
@@ -387,7 +386,6 @@ function productsQuery() {
   const q = normalizeDigits(prodUi.q).trim();
   if (q) params.set('q', q);
   if ($('#lowOnly').checked) params.set('low', '1');
-  if ($('#spiceOnly').checked) params.set('spice', '1');
   return params;
 }
 
@@ -439,7 +437,6 @@ function paintProducts(note = '') {
   $('#productsBody').innerHTML = banner + (rows.length ? rows.map((p) => {
     const low = p.stock_milli <= p.min_stock_milli;
     const badges = [
-      p.is_spice ? '<span class="tag tag-spice">عطارة</span>' : '',
       p.tracks_serial ? '<span class="tag tag-serial">سيريال</span>' : '',
       p.is_active ? '' : '<span class="tag">موقوف</span>',
     ].join(' ');
@@ -449,7 +446,7 @@ function paintProducts(note = '') {
         <td class="num" style="direction:ltr;text-align:right">${p.barcode ? escapeHtml(p.barcode) : '—'}</td>
         <td>${unitLabel(p.unit)}</td>
         <td class="num">${money(p.purchase_price_piasters)}</td>
-        <td class="num">${money(p.sale_price_piasters)}${p.tiers && p.tiers.length ? `<br><small class="muted">شرائح وزن</small>` : ''}</td>
+        <td class="num">${money(p.sale_price_piasters)}</td>
         <td class="num" style="color:${low ? 'var(--danger)' : 'inherit'};font-weight:${low ? 700 : 400}">${qtyNumber(p.stock_milli)}</td>
         <td class="num">${qtyNumber(p.min_stock_milli)}</td>
         <td style="white-space:nowrap">
@@ -461,25 +458,13 @@ function paintProducts(note = '') {
   }).join('') : '<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">مفيش أصناف مطابقة</td></tr>');
 }
 
-function tierRowsHtml(tiers) {
-  return tiers.map((t) => `
-    <div class="tier-row">
-      <input class="input tier-qty" inputmode="numeric" aria-label="شريحة الوزن: من كام جرام" value="${qtyNumber(t.min_qty_milli)}" placeholder="من كام جرام">
-      <span class="muted">جم فأكتر ←</span>
-      <input class="input tier-price" inputmode="decimal" aria-label="شريحة الوزن: سعر الكيلو" value="${money(t.unit_price_piasters).replace(/,/g, '')}" placeholder="سعر الكيلو">
-      <span class="muted">ج.م/كجم</span>
-      <button class="ci-del" data-tier-del aria-label="حذف شريحة الوزن">✕</button>
-    </div>`).join('');
-}
-
 function productModal(product) {
   const isNew = !product;
   const p = product || {
     name_ar: '', barcode: '', unit: 'piece', purchase_price_piasters: 0,
     sale_price_piasters: 0, stock_milli: 0, min_stock_milli: 0, is_active: 1,
-    is_spice: 0, tracks_serial: 0, warranty_months: 0, tiers: [],
+    tracks_serial: 0, warranty_months: 0,
   };
-  const tiers = (p.tiers || []).map((t) => ({ min_qty_milli: t.min_qty_milli, unit_price_piasters: t.unit_price_piasters }));
 
   openModal({
     title: isNew ? 'صنف جديد' : 'تعديل صنف',
@@ -524,15 +509,8 @@ function productModal(product) {
         </label>
       </div>
 
-      <fieldset class="fieldset">
-        <legend>شرائح سعر الوزن (العطارة)</legend>
-        <p class="muted" style="font-size:12px;margin:0 0 8px">لو العميل خد وزن أكبر، السعر ينزل. سيبها فاضية لو مفيش شرائح.</p>
-        <div id="tierRows">${tierRowsHtml(tiers)}</div>
-        <button class="btn btn-ghost" id="addTier" type="button" style="margin-top:8px">+ شريحة وزن</button>
-      </fieldset>
 
       <div class="grid-2">
-        <label class="check"><input type="checkbox" id="fSpice" ${p.is_spice ? 'checked' : ''}> صنف عطارة</label>
         <label class="check"><input type="checkbox" id="fSerial" ${p.tracks_serial ? 'checked' : ''}> يحتاج سيريال وضمان</label>
       </div>
       <div class="grid-2">
@@ -544,14 +522,6 @@ function productModal(product) {
       </div>`,
     footer: `<button class="btn btn-primary" id="saveProduct" style="flex:1">${isNew ? 'إضافة الصنف' : 'حفظ التعديلات'}</button>`,
     onMount(wrap, close) {
-      const tierBox = wrap.querySelector('#tierRows');
-      wrap.querySelector('#addTier').addEventListener('click', () => {
-        tierBox.insertAdjacentHTML('beforeend', tierRowsHtml([{ min_qty_milli: 1000, unit_price_piasters: 0 }]));
-      });
-      tierBox.addEventListener('click', (e) => {
-        if (e.target.closest('[data-tier-del]')) e.target.closest('.tier-row').remove();
-      });
-
       const val = (sel) => wrap.querySelector(sel).value;
       wrap.querySelector('#saveProduct').addEventListener('click', async () => {
         const name = val('#fName').trim();
@@ -563,11 +533,6 @@ function productModal(product) {
         if (purchase == null || sale == null) { toast('أسعار غير صحيحة', 'warn'); return; }
         if (sale < purchase && !window.confirm('سعر البيع أقل من سعر الشراء. تحب تكمل؟')) return;
 
-        const tiersOut = [...wrap.querySelectorAll('.tier-row')].map((row) => ({
-          min_qty_milli: parseQty(row.querySelector('.tier-qty').value),
-          unit_price_piasters: parseMoney(row.querySelector('.tier-price').value),
-        })).filter((t) => t.min_qty_milli > 0 && t.unit_price_piasters > 0);
-
         const body = {
           name_ar: name,
           barcode: val('#fBarcode').trim(),
@@ -575,10 +540,8 @@ function productModal(product) {
           purchase_price_piasters: purchase,
           sale_price_piasters: sale,
           min_stock_milli: min ?? 0,
-          is_spice: wrap.querySelector('#fSpice').checked ? 1 : 0,
           tracks_serial: wrap.querySelector('#fSerial').checked ? 1 : 0,
           warranty_months: Number(normalizeDigits(val('#fWarranty'))) || 0,
-          tiers: tiersOut,
           actor: state.cashier,
         };
         try {

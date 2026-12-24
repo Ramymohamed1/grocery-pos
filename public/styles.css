@@ -468,7 +468,6 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 }
 .ci-name .inline-ico { width: 15px; height: 15px; color: var(--accent); }
 .ci-name small { font-size: var(--t-micro); color: var(--muted); }
-.ci-name .tier-note { color: var(--muted); }
 .serial-input {
   margin-top: 6px; width: 100%; max-width: 340px;
   border: 1px dashed var(--line-2); border-radius: 6px;
@@ -931,12 +930,11 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
 .print-area .report-sheet h2 { font-size: 14px; margin: 14px 0 6px; }
 
 /* ==========================================================================
-   إضافات: السيريال، شرائح الوزن، سجل الأسعار
+   إضافات: السيريال وسجل الأسعار
    ========================================================================== */
 
 
 
-.tier-note { color: var(--warn); }
 .serial-input {
   margin-top: 5px; width: 100%; max-width: 320px; height: 34px;
   border: 1.5px dashed var(--line-2); border-radius: 8px; background: var(--surface);
@@ -954,16 +952,10 @@ select.input { appearance: none; cursor: pointer; padding-left: 34px;
   border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--muted);
   vertical-align: middle;
 }
-.tag-spice { background: #fdf2e0; border-color: #f0dcb4; color: var(--warn); }
 .tag-serial { background: var(--info-soft); border-color: #c9dcf5; color: var(--info); }
 
 .fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 0; }
 .fieldset legend { font-size: 13px; font-weight: 700; color: var(--ink-2); padding: 0 6px; }
-.tier-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.tier-row .tier-qty { width: 110px; min-height: 40px; }
-.tier-row .tier-price { width: 130px; min-height: 40px; }
-.tier-row .muted { font-size: 12px; white-space: nowrap; }
-.tier-row .ci-del { width: 34px; height: 34px; flex: 0 0 auto; }
 
 
 .serial-search { margin-bottom: 16px; }

@@ -136,7 +136,7 @@ async function main() {
     JSON.stringify(Object.keys(legacy.data)));
   check('limit=2000 بترجع ٢٠٠٠ صنف', legacy.data.count === 2000, String(legacy.data.count));
   check('مفيش name_search في الرد', !('name_search' in legacy.data.products[0]));
-  check('العنصر فيه tiers', Array.isArray(legacy.data.products[0].tiers));
+  check('العنصر من غير tiers أو is_spice', !('tiers' in legacy.data.products[0]) && !('is_spice' in legacy.data.products[0]));
   const legacyAll = await get('/api/products?all=1&limit=2000');
   check('all=1 لسه شغال', legacyAll.status === 200 && Array.isArray(legacyAll.data.products));
 
@@ -349,8 +349,8 @@ async function main() {
     tiers: [{ min_qty_milli: 5000, unit_price_piasters: 1300 }],
   });
   const afterTiers = await get(`/api/products/${riceProd.id}`);
-  check('تعديل شرائح الوزن بيرفع updated_at',
-    afterTiers.data.product.updated_at !== beforeTiers.data.product.updated_at,
+  check('حقول شرائح الوزن القديمة بتتجاهل وما ترجعش في الرد', !('tiers' in afterTiers.data) && !('tiers' in afterTiers.data.product) &&
+    afterTiers.data.product.updated_at >= beforeTiers.data.product.updated_at,
     `${beforeTiers.data.product.updated_at} → ${afterTiers.data.product.updated_at}`);
 
   // حذف صنف عليه حركة بيع مرفوض — بيتعطّل بدل ما يتمسح
@@ -371,11 +371,10 @@ async function main() {
 
   // ------------------------------------------------- ٦و) العدّاد -------------
   section('٦و) عدّاد الـids');
-  // إدخال اترول باك: الشرائح الغلط بترمي جوه الترانزاكشن بعد ما الـid اتحجز
+  // إدخال غلط: وحدة غير معروفة تترفض وما يتسجلش صف
   const beforeRollback = (await get('/api/products?page=1&per_page=1&sort=updated')).data.products[0].id;
   const rollbackTry = await post('/api/products', {
-    name_ar: 'صنف هيترول باك', unit: 'piece', purchase_price_piasters: 100, sale_price_piasters: 200,
-    tiers: [{ min_qty_milli: 0, unit_price_piasters: 100 }],
+    name_ar: 'صنف هيترول باك', unit: 'box', purchase_price_piasters: 100, sale_price_piasters: 200,
   });
   check('إدخال غلط اترول باك (400)', rollbackTry.status === 400, `${rollbackTry.status}`);
   const afterRollback = await post('/api/products', { name_ar: 'صنف بعد الترول باك', unit: 'piece', purchase_price_piasters: 100, sale_price_piasters: 200 });
@@ -433,14 +432,13 @@ async function main() {
   // لو التطبيق كتب نفس الميلي ثانية، الـtrigger بيختم تاني — فالسقف ٢ كتابة
   check('تعديل بيختم updated_at بنفسه ≤ ٤ كتابات', changes() - c0 <= 4, String(changes() - c0));
 
-  // شرائح الوزن: الإدخال بيلمس الأب (نثبّت updated_at قديم الأول عشان الاختبار يبقى حتمي)
+  // توافق قاعدة قديمة: صف شرائح موجود يفضل محفوظ، لكن triggerه وقف والمنتج ما بيتلمسش
   tdb.prepare("UPDATE products SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 1").run();
   c0 = changes();
   tdb.prepare('INSERT INTO product_tiers (product_id, min_qty_milli, unit_price_piasters) VALUES (1, 5000, 1300)').run();
-  // شريحة + ختم الأب (+ ختم تاني لو نفس الميلي ثانية) — السقف ٣
-  check('إدخال شريحة ≤ ٤ كتابات (شريحة + ختم الأب + meta)', changes() - c0 <= 4, String(changes() - c0));
+  check('إدخال صف شرائح قديم = كتابة واحدة بس', changes() - c0 === 1, String(changes() - c0));
   const touched = tdb.prepare('SELECT updated_at FROM products WHERE id = 1').get().updated_at;
-  check('updated_at بتاع الأب اتغيّر بعد الشريحة', touched !== '2020-01-01T00:00:00.000Z' && Date.parse(touched) > Date.parse('2025-01-01T00:00:00Z'),
+  check('updated_at بتاع الأب ما اتغيّرش بعد صف الشرائح القديم', touched === '2020-01-01T00:00:00.000Z',
     `2020-01-01 → ${touched}`);
 
   const rec = tdb.prepare('PRAGMA recursive_triggers').get();

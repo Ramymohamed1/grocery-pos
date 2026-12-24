@@ -14,20 +14,9 @@ import { pickShortcutLine, shortcutStep } from './cart-keys.js';
 const shop = () => ({ ...SHOP, ...cache.shop() });
 
 // ------------------------------------------------------------------ price ---
-/** سعر الوحدة حسب الوزن (نفس منطق السيرفر) */
-export function unitPriceOf(product, qtyMilli) {
-  const tiers = (product.tiers || []).slice().sort((a, b) => b.min_qty_milli - a.min_qty_milli);
-  for (const t of tiers) if (qtyMilli >= t.min_qty_milli) return t.unit_price_piasters;
+/** سعر واحد للوحدة، والكيلو بسعر واحد مهما كانت الكمية (نفس منطق السيرفر) */
+export function unitPriceOf(product) {
   return product.sale_price_piasters;
-}
-
-function tierHint(product, qtyMilli) {
-  const tiers = (product.tiers || []).slice().sort((a, b) => a.min_qty_milli - b.min_qty_milli);
-  if (!tiers.length) return '';
-  const active = tiers.filter((t) => qtyMilli >= t.min_qty_milli).pop();
-  if (active) return `سعر كمية ${qtyNumber(active.min_qty_milli)} كجم أو أكتر`;
-  const next = tiers[0];
-  return `لو خدت ${qtyNumber(next.min_qty_milli)} كجم السعر ينزل لـ ${money(next.unit_price_piasters)}`;
 }
 
 // ------------------------------------------------------------------- cart ---
@@ -39,7 +28,7 @@ export function cartTotals() {
 }
 
 function recalcLine(line) {
-  line.unitPrice = unitPriceOf(line.product, line.qty_milli);
+  line.unitPrice = unitPriceOf(line.product);
   line.gross = Math.round(line.unitPrice * line.qty_milli / 1000);
   if (line.discount > line.gross) line.discount = line.gross;
   line.total = line.gross - line.discount;
@@ -126,7 +115,7 @@ export function renderCart() {
       <div class="cart-row ${active}" data-key="${l.key}">
         <div class="ci-name">
           <strong>${escapeHtml(p.name_ar)}</strong>
-          <small>${money(l.unitPrice)} ج.م × ${per} ${p.unit === 'kilo' ? `<span class="tier-note">${tierHint(p, l.qty_milli)}</span>` : ''}</small>
+          <small>${money(l.unitPrice)} ج.م × ${per}</small>
           ${p.tracks_serial ? `
             <input class="serial-input" data-act="serial" aria-label="سيريال ${escapeHtml(p.name_ar)}" placeholder="سيريال الجهاز (${Math.round(l.qty_milli / 1000)} سيريال، افصل بفاصلة)" value="${escapeHtml(l.serialText)}">
           ` : ''}

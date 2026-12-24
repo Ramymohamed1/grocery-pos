@@ -57,7 +57,7 @@ async function main() {
   const pepper = byName('فلفل أسود');
   const chili = byName('شطة');
   const fan = byName('مروحة توشيبا');
-  check('أصناف العطارة موجودة', !!(cumin && pepper && chili));
+  check('أصناف الكيلو موجودة من غير تصنيف عطارة', !!(cumin && pepper && chili) && !('is_spice' in cumin) && !('tiers' in cumin));
   check('أصناف الأجهزة موجودة', !!fan);
   check('المروحة بتطلب سيريال', fan?.tracks_serial === 1 && fan?.warranty_months === 12);
 
@@ -140,11 +140,10 @@ async function main() {
     h && h.changed_by === 'محمد الكاشير' && h.old_sale_piasters === oldPrice && h.new_sale_piasters === newPrice,
     JSON.stringify(h));
 
-  // ------------------------------------------------------ tiers (بالوزن) ---
-  section('٦) العطارة: سعر مختلف حسب الوزن');
+  // ------------------------------------------------------ kilo (بالوزن) ---
+  section('٦) الكيلو: سعر واحد مهما كانت الكمية');
   const cuminInfo = await get(`/api/products/${cumin.id}`);
-  const tiers = cuminInfo.data.tiers;
-  check('الكمون له شرائح سعر بالوزن', tiers.length >= 2, JSON.stringify(tiers));
+  check('الكمون من غير شرائح سعر', !('tiers' in cuminInfo.data) && !('tiers' in cuminInfo.data.product) && !('is_spice' in cuminInfo.data.product));
 
   const smallQty = await post('/api/sales', {
     payment_method: 'cash', tendered_piasters: 5000,
@@ -156,12 +155,12 @@ async function main() {
   });
   const smallUnit = smallQty.data.sale.lines[0].unit_price_piasters;
   if (!bigQty.data?.sale || !smallQty.data?.sale) {
-    check('بيع العطارة بالوزن', false, JSON.stringify({ small: smallQty.data, big: bigQty.data }));
+    check('بيع الكيلو بالوزن', false, JSON.stringify({ small: smallQty.data, big: bigQty.data }));
     console.log(results.join('\n')); process.exit(1);
   }
   const bigUnit = bigQty.data.sale.lines[0].unit_price_piasters;
   check('100 جرام بسعر الكيلو الأساسي', smallUnit === cumin.sale_price_piasters, `${smallUnit}`);
-  check('2 كيلو بسعر الشريحة الأرخص', bigUnit < smallUnit, `${bigUnit} < ${smallUnit}`);
+  check('2 كيلو بنفس سعر الكيلو الواحد', bigUnit === smallUnit && bigUnit === cumin.sale_price_piasters, `${bigUnit} = ${smallUnit}`);
   check('إجمالي 100 جرام = عشر سعر الكيلو', smallQty.data.sale.lines[0].total_piasters === Math.round(smallUnit / 10));
 
   // ------------------------------------------------- no mixes (removed) ----

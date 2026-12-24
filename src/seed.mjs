@@ -1,4 +1,4 @@
-// Demo catalogue for an Egyptian grocery shop (بقالة + عطارة + أجهزة).
+// Demo catalogue for an Egyptian grocery shop (بقالة + أجهزة).
 // Prices are realistic EGP amounts for 2026 and are stored in piasters.
 // Barcodes are demo codes with a valid EAN-13 check digit (622 = Egypt),
 // except loose produce which uses short in-store codes, as a scale label would.
@@ -12,7 +12,6 @@ function ean13(base12) {
 
 // [name, barcode, unit, purchase, sale, stock, min, opts]
 // unit 'piece' -> stock counts pieces; 'kilo' -> stock is in grams (milli of a kg)
-// opts.tiers  -> [[minGrams, pricePerKg], …]  (العطارة: سعر أقل للكمية الأكبر)
 // opts.serial -> قطعة بسيريال وضمان
 const CATALOGUE = [
   // ---------------------------------------------------------- بقالة جافة ---
@@ -67,30 +66,30 @@ const CATALOGUE = [
   ['تفاح أحمر',                       '200116',       'kilo',  6000, 7500, 5000, 2000],
   ['برتقال',                          '200117',       'kilo',  2000, 2800, 10000, 4000],
 
-  // -------------------------------------------------------- عطارة ---
-  // أسعار الكيلو، وفيه سعر أرخص للكميات الكبيرة (tiers)
-  ['فلفل أسود مطحون',                 '300101', 'kilo', 19000, 24000, 4000, 1000, { spice: 1, tiers: [[1000, 22000], [3000, 20000]] }],
-  ['كمون مطحون',                      '300102', 'kilo', 10000, 13000, 5000, 1000, { spice: 1, tiers: [[1000, 12000], [5000, 11000]] }],
-  ['كسبرة مطحونة',                    '300103', 'kilo',  9000, 11000, 5000, 1000, { spice: 1, tiers: [[1000, 10000]] }],
-  ['شطة (فلفل أحمر)',                 '300104', 'kilo', 11000, 14000, 4000, 1000, { spice: 1 }],
-  ['كركم',                            '300105', 'kilo',  9500, 12000, 3500, 1000, { spice: 1 }],
-  ['قرفة مطحونة',                     '300106', 'kilo', 14000, 18000, 3000, 800,  { spice: 1 }],
-  ['حبهان (هيل)',                     '300107', 'kilo', 52000, 65000, 1200, 300,  { spice: 1, tiers: [[1000, 60000]] }],
-  ['زنجبيل مطحون',                    '300108', 'kilo', 13000, 16000, 2500, 800,  { spice: 1 }],
-  ['ينسون',                           '300109', 'kilo', 12000, 15000, 2500, 800,  { spice: 1 }],
-  ['نعناع مجفف',                      '300110', 'kilo', 10000, 13000, 3000, 800,  { spice: 1 }],
-  ['زعتر بلدي',                       '200108', 'kilo',  6000, 7500, 2000, 800,  { spice: 1 }],
-  ['سمسم محمص',                       '300111', 'kilo', 11000, 14000, 3000, 1000, { spice: 1 }],
-  ['حبة البركة',                      '300112', 'kilo', 13000, 16000, 2500, 800,  { spice: 1 }],
-  ['بصل بودرة',                       '300113', 'kilo', 12000, 15000, 2000, 800,  { spice: 1 }],
-  ['ملوخية ناشفة مطحونة',             '300114', 'kilo', 15000, 18000, 2500, 800,  { spice: 1 }],
-  ['لوز مقشر',                        '300115', 'kilo', 27000, 32000, 3000, 1000, { spice: 1, tiers: [[1000, 30000]] }],
-  ['بندق محمص',                       '300116', 'kilo', 33000, 38000, 2500, 800,  { spice: 1 }],
-  ['فستق حلبي',                       '300117', 'kilo', 48000, 55000, 1500, 500,  { spice: 1, tiers: [[1000, 52000]] }],
-  ['تمر مجدول',                       '200106', 'kilo', 14000, 17000, 3500, 1000, { spice: 1 }],
+  // -------------------------------------------------- أصناف بالكيلو ---
+  // سعر واحد للكيلو مهما كانت الكمية
+  ['فلفل أسود مطحون',                 '300101', 'kilo', 19000, 24000, 4000, 1000],
+  ['كمون مطحون',                      '300102', 'kilo', 10000, 13000, 5000, 1000],
+  ['كسبرة مطحونة',                    '300103', 'kilo',  9000, 11000, 5000, 1000],
+  ['شطة (فلفل أحمر)',                 '300104', 'kilo', 11000, 14000, 4000, 1000],
+  ['كركم',                            '300105', 'kilo',  9500, 12000, 3500, 1000],
+  ['قرفة مطحونة',                     '300106', 'kilo', 14000, 18000, 3000, 800],
+  ['حبهان (هيل)',                     '300107', 'kilo', 52000, 65000, 1200, 300],
+  ['زنجبيل مطحون',                    '300108', 'kilo', 13000, 16000, 2500, 800],
+  ['ينسون',                           '300109', 'kilo', 12000, 15000, 2500, 800],
+  ['نعناع مجفف',                      '300110', 'kilo', 10000, 13000, 3000, 800],
+  ['زعتر بلدي',                       '200108', 'kilo',  6000, 7500, 2000, 800],
+  ['سمسم محمص',                       '300111', 'kilo', 11000, 14000, 3000, 1000],
+  ['حبة البركة',                      '300112', 'kilo', 13000, 16000, 2500, 800],
+  ['بصل بودرة',                       '300113', 'kilo', 12000, 15000, 2000, 800],
+  ['ملوخية ناشفة مطحونة',             '300114', 'kilo', 15000, 18000, 2500, 800],
+  ['لوز مقشر',                        '300115', 'kilo', 27000, 32000, 3000, 1000],
+  ['بندق محمص',                       '300116', 'kilo', 33000, 38000, 2500, 800],
+  ['فستق حلبي',                       '300117', 'kilo', 48000, 55000, 1500, 500],
+  ['تمر مجدول',                       '200106', 'kilo', 14000, 17000, 3500, 1000],
   ['حلاوة طحينية',                    '200104', 'kilo', 11000, 13500, 4000, 1500],
   ['عسل نحل طبيعي',                   '200105', 'kilo', 22000, 26000, 2500, 1000],
-  ['لب سوري',                         '200107', 'kilo',  9000, 11500, 3000, 1000, { spice: 1 }],
+  ['لب سوري',                         '200107', 'kilo',  9000, 11500, 3000, 1000],
 
   // ------------------------------------------- أجهزة كهربائية (سيريال) ---
   ['مروحة توشيبا 16 بوصة',            '622100200001', 'piece', 165000, 190000, 3, 1, { serial: 1, warranty: 12 }],
@@ -113,12 +112,9 @@ export function seedIfEmpty(db, { force = false } = {}) {
   const now = new Date().toISOString();
   const insert = db.prepare(
     `INSERT INTO products (id, name_ar, barcode, unit, purchase_price_piasters, sale_price_piasters,
-                           stock_milli, min_stock_milli, tracks_serial, warranty_months, is_spice,
+                           stock_milli, min_stock_milli, tracks_serial, warranty_months,
                            created_at, updated_at, name_search)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-  const insertTier = db.prepare(
-    'INSERT INTO product_tiers (product_id, min_qty_milli, unit_price_piasters) VALUES (?, ?, ?)'
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   db.exec('BEGIN');
@@ -128,7 +124,7 @@ export function seedIfEmpty(db, { force = false } = {}) {
         DELETE FROM sale_line_serials; DELETE FROM return_lines;
         DELETE FROM returns; DELETE FROM sale_lines; DELETE FROM sales; DELETE FROM credit_ledger;
         DELETE FROM customer_payments; DELETE FROM stock_adjustments; DELETE FROM price_history;
-        DELETE FROM product_tiers; DELETE FROM products; DELETE FROM customers; DELETE FROM shifts;
+        DELETE FROM products; DELETE FROM customers; DELETE FROM shifts;
         DELETE FROM settings;
       `);
     }
@@ -139,11 +135,8 @@ export function seedIfEmpty(db, { force = false } = {}) {
       const minMilli = unit === 'piece' ? min * 1000 : min;
       const info = insert.run(
         nextProductId(db), name, barcode, unit, buy, sell, stockMilli, minMilli,
-        opts.serial ? 1 : 0, opts.warranty || 0, opts.spice ? 1 : 0, now, now, normalize_ar(name)
+        opts.serial ? 1 : 0, opts.warranty || 0, now, now, normalize_ar(name)
       );
-      for (const [minQty, price] of opts.tiers || []) {
-        insertTier.run(Number(info.lastInsertRowid), minQty, price);
-      }
     }
     const insertCustomer = db.prepare('INSERT INTO customers (name_ar, created_at) VALUES (?, ?)');
     for (const name of CUSTOMERS) insertCustomer.run(name, now);

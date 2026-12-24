@@ -47,7 +47,7 @@
 | --- | --- | --- |
 | GET | `/api/products` | قراءة الكتالوج بثلاث طرق (تحت) |
 | GET | `/api/products/barcode/:code` | صنف بالباركود بالظبط |
-| GET | `/api/products/:id` | صنف مع الشرائح وسجل الأسعار والمرتجع المتاح |
+| GET | `/api/products/:id` | صنف مع سجل الأسعار والمرتجع المتاح |
 | GET | `/api/products/:id/returnable` | المباع والمترجع والمتاح للصنف |
 | POST | `/api/products` | إضافة صنف |
 | PUT | `/api/products/:id` | تعديل صنف |
@@ -72,7 +72,6 @@
 | `sort` | `name` | `name` أو `stock` أو `updated` |
 | `q` | فاضي | بحث في الاسم المطبّع أو بداية الباركود |
 | `low` | فاضي | `1` للمخزون تحت الحد الأدنى |
-| `spice` | فاضي | `1` لأصناف العطارة |
 
 الرد: `page`، `per_page`، `pages`، `total_count`، `products`.
 
@@ -95,11 +94,9 @@
 | `min_stock_milli` | لأ | الحد الأدنى |
 | `tracks_serial` | لأ | `1` لو الصنف بيتطلب سيريال |
 | `warranty_months` | لأ | من 0 لـ120 |
-| `is_spice` | لأ | `1` لتصنيف العطارة |
 | `is_active` | لأ | `1` متاح للبيع |
-| `tiers` | لأ | مصفوفة `{ min_qty_milli, unit_price_piasters }` لأسعار الوزن |
 
-الرد: `{ product, tiers }`. لو السعر اتغير في التعديل، الرد فيه `price_changed: true` وبيتسجل صف في `price_history` باسم اللي عدّل.
+الرد: `{ product }`. أصناف الكيلو لها سعر واحد مهما كانت الكمية. لو السعر اتغير في التعديل، الرد فيه `price_changed: true` وبيتسجل صف في `price_history` باسم اللي عدّل.
 
 `DELETE /api/products/:id` بيرجع `{ deleted, product_id, removed_at }`. لو الصنف عليه فواتير أو مرتجعات بيرجع 409 بكود `product_in_use`، والبديل تعطيله بـ`is_active: 0`.
 

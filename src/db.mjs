@@ -95,15 +95,9 @@ function migrate(db) {
                UPDATE products SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
                 WHERE id = NEW.id;
              END`);
-  // تعديل شرائح الوزن لازم يبان في الدلتا
-  for (const ev of ['INSERT', 'UPDATE', 'DELETE']) {
-    const ref = ev === 'DELETE' ? 'OLD' : 'NEW';
-    db.exec(`CREATE TRIGGER IF NOT EXISTS product_tiers_touch_${ev.toLowerCase()}
-               AFTER ${ev} ON product_tiers
-               BEGIN
-                 UPDATE products SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                  WHERE id = ${ref}.product_id;
-               END`);
+  // شرائح الوزن اتشالت من المنتج: بنوقف triggersها القديمة من غير حذف الجدول أو بياناته.
+  for (const ev of ['insert', 'update', 'delete']) {
+    db.exec(`DROP TRIGGER IF EXISTS product_tiers_touch_${ev}`);
   }
 
   // عدّاد ids: الحذف مينفعش يسمح بإعادة استخدام id (هيكسر الـtombstones)

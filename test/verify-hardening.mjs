@@ -364,7 +364,7 @@ try {
         name_ar: tabB.name_ar, barcode: tabB.barcode, unit: tabB.unit,
         purchase_price_piasters: tabB.purchase_price_piasters, sale_price_piasters: tabB.sale_price_piasters,
         stock_milli: tabB.stock_milli, min_stock_milli: tabB.min_stock_milli,
-        tracks_serial: tabB.tracks_serial, warranty_months: tabB.warranty_months, is_spice: tabB.is_spice, is_active: tabB.is_active,
+        tracks_serial: tabB.tracks_serial, warranty_months: tabB.warranty_months, is_active: tabB.is_active,
       },
     });
     check('حفظ تاب ب برقم المخزون القديم => 409 stock_requires_adjustment',
@@ -377,7 +377,7 @@ try {
         name_ar: tabB.name_ar, barcode: tabB.barcode, unit: tabB.unit,
         purchase_price_piasters: tabB.purchase_price_piasters, sale_price_piasters: tabB.sale_price_piasters,
         min_stock_milli: tabB.min_stock_milli, tracks_serial: tabB.tracks_serial,
-        warranty_months: tabB.warranty_months, is_spice: tabB.is_spice, is_active: tabB.is_active,
+        warranty_months: tabB.warranty_months, is_active: tabB.is_active,
       },
     });
     check('حفظ تاب ب من غير حقل المخزون (زي الواجهة) => 200', uiPut.status === 200, `status=${uiPut.status}`);

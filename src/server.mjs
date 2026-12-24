@@ -247,16 +247,6 @@ function actorName(body, user = null) {
   return (a || getSetting('cashier_name', 'الكاشير')).slice(0, 80);
 }
 
-/** سعر الوحدة حسب الوزن: أرخص للكمية الأكبر */
-function unitPriceFor(product, qtyMilli) {
-  const tiers = all(db, `SELECT min_qty_milli, unit_price_piasters FROM product_tiers
-                          WHERE product_id = ? ORDER BY min_qty_milli DESC`, product.id);
-  for (const t of tiers) {
-    if (qtyMilli >= t.min_qty_milli) return { price: t.unit_price_piasters, tier_min: t.min_qty_milli };
-  }
-  return { price: product.sale_price_piasters, tier_min: null };
-}
-
 function addMonths(iso, months) {
   if (!months) return null;
   const d = new Date(iso);
@@ -459,7 +449,7 @@ function createSale(body, user = null) {
     if (!p) throw bad('unknown_product', 'الصنف غير موجود.');
     if (!p.is_active) throw bad('inactive_product', `الصنف موقوف: ${p.name_ar}`);
     const qty = needInt(raw.qty_milli, 'qty_milli', { min: 1, max: 100_000_000 });
-    const { price } = unitPriceFor(p, qty);
+    const price = p.sale_price_piasters;
     const gross = Math.round(price * qty / 1000);
     if (discount > gross) throw bad('discount_too_big', `الخصم أكبر من قيمة السطر: ${p.name_ar}`);
 
@@ -938,7 +928,6 @@ route('GET', '/api/admin/health', () => {
       last_write_at: meta.last_write_at,
       tables: {
         products: count('products'),
-        product_tiers: count('product_tiers'),
         customers: count('customers'),
         sales: count('sales'),
         sale_lines: count('sale_lines'),
@@ -987,21 +976,18 @@ route('GET', '/api/state', ({ user }) => {
 
 // --- products --------------------------------------------------------------
 
-/** يضيف شرائح الأسعار لصفوف الأصناف (استعلام واحد لكل الرد) */
 function stripInternal(p) {
-  if (p && Object.prototype.hasOwnProperty.call(p, 'name_search')) delete p.name_search;
+  if (p) {
+    delete p.name_search;
+    // توافق قاعدة قديمة: العمود موجود تاريخيًا، لكن المنتج ما بيستخدموش.
+    delete p.is_spice;
+    delete p.tiers;
+  }
   return p;
 }
 
-function attachTiers(rows) {
-  if (!rows.length) return rows;
-  const tiers = all(db, 'SELECT product_id, min_qty_milli, unit_price_piasters FROM product_tiers ORDER BY min_qty_milli');
-  const byProduct = new Map();
-  for (const t of tiers) {
-    if (!byProduct.has(t.product_id)) byProduct.set(t.product_id, []);
-    byProduct.get(t.product_id).push(t);
-  }
-  for (const p of rows) { p.tiers = byProduct.get(p.id) || []; stripInternal(p); }
+function stripProducts(rows) {
+  for (const p of rows) stripInternal(p);
   return rows;
 }
 
@@ -1030,7 +1016,7 @@ function productsSnapshot(query) {
       throw new ApiError(413, 'snapshot_too_large',
         `الكتالوج أكبر من ${SNAPSHOT_MAX_ROWS} صنف — استخدم البحث بالصفحات بدل التحميل الكامل.`);
     }
-    attachTiers(rows);
+    stripProducts(rows);
     return { count: rows.length, products: rows, deleted_ids: [], deleted: [], server_time: now, full: true,
              normalizer_version: NORMALIZER_VERSION };
   }
@@ -1044,7 +1030,7 @@ function productsSnapshot(query) {
       `التغييرات من ${raw} أكتر من ${SNAPSHOT_MAX_ROWS} صنف — اعمل refresh كامل.`);
   }
   const deleted = all(db, 'SELECT product_id, removed_at FROM product_tombstones WHERE removed_at >= ? ORDER BY product_id', since);
-  attachTiers(rows);
+  stripProducts(rows);
   return {
     count: rows.length, products: rows,
     deleted_ids: deleted.map((r) => r.product_id),
@@ -1087,7 +1073,6 @@ function productsPage(query) {
     params.push(`${q}%`);
   }
   if (query.get('low') === '1') where.push('stock_milli <= min_stock_milli');
-  if (query.get('spice') === '1') where.push('is_spice = 1');
   const whereSql = where.join(' AND ');
 
   const sort = (query.get('sort') || 'name').toLowerCase();
@@ -1106,7 +1091,7 @@ function productsPage(query) {
                                              ORDER BY ${orderParts.join(', ')}
                                              LIMIT ? OFFSET ?`,
     ...params, ...orderParams, perPage, (page - 1) * perPage);
-  attachTiers(rows);
+  stripProducts(rows);
   return { page, per_page: perPage, pages, total_count: total, products: rows };
 }
 
@@ -1127,7 +1112,7 @@ route('GET', '/api/products', ({ query }) => {
   const limit = Math.min(Number(toAsciiNumber(query.get('limit') || '500')) || 500, 2000);
   const rows = all(db, `SELECT * FROM products ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
                          ORDER BY is_active DESC, name_ar LIMIT ${limit}`, ...params);
-  attachTiers(rows);
+  stripProducts(rows);
   return { count: rows.length, products: rows };
 });
 
@@ -1140,10 +1125,8 @@ route('GET', '/api/products/barcode/:code', ({ params }) => {
 route('GET', '/api/products/:id', ({ params }) => {
   const p = getProduct(needInt(params.id, 'id', { min: 1 }));
   if (!p) throw new ApiError(404, 'not_found', 'الصنف غير موجود.');
-  const tiers = all(db, `SELECT min_qty_milli, unit_price_piasters FROM product_tiers
-                          WHERE product_id = ? ORDER BY min_qty_milli`, p.id);
   const history = all(db, `SELECT * FROM price_history WHERE product_id = ? ORDER BY changed_at DESC LIMIT 100`, p.id);
-  return { product: stripInternal(p), tiers, price_history: history, returnable: returnableFor(p.id) };
+  return { product: stripInternal(p), price_history: history, returnable: returnableFor(p.id) };
 });
 
 route('GET', '/api/products/:id/returnable', ({ params }) => {
@@ -1166,21 +1149,8 @@ function productPayload(body, existing = null) {
   const isActive = body.is_active == null ? (existing ? existing.is_active : 1) : needBool(body.is_active, 'is_active');
   const tracksSerial = body.tracks_serial == null ? (existing ? existing.tracks_serial : 0) : needBool(body.tracks_serial, 'tracks_serial');
   const warranty = body.warranty_months == null ? (existing ? existing.warranty_months : 0) : needInt(body.warranty_months, 'warranty_months', { min: 0, max: 120 });
-  const isSpice = body.is_spice == null ? (existing ? existing.is_spice : 0) : needBool(body.is_spice, 'is_spice');
-  return { name_ar, barcode, unit, purchase, sale, stock, minStock, isActive, tracksSerial, warranty, isSpice,
+  return { name_ar, barcode, unit, purchase, sale, stock, minStock, isActive, tracksSerial, warranty,
            name_search: normalize_ar(name_ar) };
-}
-
-/** يستبدل شرائح أسعار الوزن لصنف */
-function replaceTiers(productId, tiers) {
-  if (!Array.isArray(tiers)) return;
-  run(db, 'DELETE FROM product_tiers WHERE product_id = ?', productId);
-  for (const t of tiers) {
-    const minQty = needInt(t.min_qty_milli, 'min_qty_milli', { min: 1 });
-    const price = needInt(t.unit_price_piasters, 'unit_price_piasters', { min: 0 });
-    run(db, 'INSERT INTO product_tiers (product_id, min_qty_milli, unit_price_piasters) VALUES (?,?,?)',
-      productId, minQty, price);
-  }
 }
 
 /** الباركود فريد — رسالة واضحة بدل خطأ قاعدة بيانات */
@@ -1201,17 +1171,16 @@ route('POST', '/api/products', ({ body, user }) => {
     // id من عدّاد خاص — الحذف مينفعش يسمح بإعادة استخدام id (بيكسر الـtombstones)
     const id = nextProductId(db);
     run(db, `INSERT INTO products (id, name_ar, barcode, unit, purchase_price_piasters, sale_price_piasters,
-                                   stock_milli, min_stock_milli, tracks_serial, warranty_months, is_spice,
+                                   stock_milli, min_stock_milli, tracks_serial, warranty_months,
                                    is_active, created_at, updated_at, name_search)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id, p.name_ar, p.barcode, p.unit, p.purchase, p.sale, p.stock, p.minStock,
-      p.tracksSerial, p.warranty, p.isSpice, p.isActive, now, now, p.name_search);
-    replaceTiers(id, body.tiers);
+      p.tracksSerial, p.warranty, p.isActive, now, now, p.name_search);
     if (p.stock > 0) {
       run(db, `INSERT INTO stock_adjustments (product_id, created_at, delta_milli, reason, actor)
                VALUES (?,?,?,?,?)`, id, now, p.stock, 'رصيد افتتاحي', actorName(body, user));
     }
-    return { product: stripInternal(getProduct(id)), tiers: all(db, 'SELECT * FROM product_tiers WHERE product_id = ?', id) };
+    return { product: stripInternal(getProduct(id)) };
   });
 });
 
@@ -1243,11 +1212,10 @@ route('PUT', '/api/products/:id', ({ params, body, user }) => {
         existing.sale_price_piasters, p.sale, body.note || null);
     }
     run(db, `UPDATE products SET name_ar=?, barcode=?, unit=?, purchase_price_piasters=?, sale_price_piasters=?,
-                                stock_milli=?, min_stock_milli=?, tracks_serial=?, warranty_months=?, is_spice=?,
+                                stock_milli=?, min_stock_milli=?, tracks_serial=?, warranty_months=?,
                                 is_active=?, updated_at=?, name_search=? WHERE id=?`,
       p.name_ar, p.barcode, p.unit, p.purchase, p.sale, p.stock, p.minStock,
-      p.tracksSerial, p.warranty, p.isSpice, p.isActive, nowIso(), p.name_search, id);
-    replaceTiers(id, body.tiers);
+      p.tracksSerial, p.warranty, p.isActive, nowIso(), p.name_search, id);
     return { product: stripInternal(getProduct(id)), price_changed: priceChanged };
   });
 });
@@ -1264,7 +1232,6 @@ route('DELETE', '/api/products/:id', ({ params }) => {
   }
   const now = nowIso();
   return tx(db, () => {
-    run(db, 'DELETE FROM product_tiers WHERE product_id = ?', id);
     run(db, 'DELETE FROM stock_adjustments WHERE product_id = ?', id);
     run(db, 'DELETE FROM price_history WHERE product_id = ?', id);
     run(db, 'DELETE FROM products WHERE id = ?', id);
